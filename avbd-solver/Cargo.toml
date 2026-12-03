@@ -1,0 +1,9 @@
+[package]
+name = "avbd-solver"
+version = "0.1.0"
+edition = "2021"
+description = "AVBD (Augmented Vertex Block Descent) primal position-based rigid-body solver"
+
+[dependencies]
+glam = "0.34"
+rayon = "1.12"

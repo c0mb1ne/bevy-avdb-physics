@@ -1,0 +1,14 @@
+[package]
+name = "avbd-bevy"
+version = "0.1.0"
+edition = "2021"
+description = "Bevy 0.20 application rendering scenes driven by the AVBD solver"
+
+[dependencies]
+avbd-solver = { path = "../avbd-solver" }
+bevy = "0.20"
+glam = "0.34"
+rayon = "1.12"
+
+[dev-dependencies]
+criterion = "0.6"

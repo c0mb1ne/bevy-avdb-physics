@@ -1,0 +1,28 @@
+//! Bevy 0.20 application rendering scenes driven by the AVBD solver.
+//!
+//! The solver (`avbd-solver`) is the single source of truth for body state;
+//! this crate only renders the result and wires user input. Bevy must not be
+//! used as a physics plugin (no bevy_rapier).
+//!
+//! t04: trivial app — window, camera, 1 static box, directional light.
+//! t05: app wiring factored into `CorePlugin`; workspace build verified by tests.
+//!
+//! Note: Bevy 0.20 API differences vs. 0.19 handled in `core_plugin.rs`:
+//! - Systems no longer take `&mut App`; use `&mut World` / `Commands` params.
+//! - `App::title` is gone; the title is a field of the `Window` component.
+//! - The `Rotation` enum is gone; use `glam::Quat` (via `EulerRot`).
+//! - `Color::RED` and friends are gone; use `Color::srgb(r, g, b)`.
+//! - `Mesh` is an asset now; entities use `Mesh3d(Handle<Mesh>)` together
+//!   with `MeshMaterial3d(Handle<StandardMaterial>)`.
+
+mod core_plugin;
+
+use bevy::prelude::*;
+use core_plugin::CorePlugin;
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(CorePlugin)
+        .run();
+}

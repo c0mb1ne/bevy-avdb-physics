@@ -1,0 +1,3 @@
+[workspace]
+members = ["avbd-solver", "avbd-bevy"]
+resolver = "2"
