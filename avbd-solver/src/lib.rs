@@ -13,3 +13,4 @@
 //!   N-iteration sequential Gauss-Seidel primal loop, BDF1 velocity update)
 
 pub mod maths;
+pub mod body;
