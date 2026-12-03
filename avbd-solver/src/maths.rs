@@ -753,4 +753,44 @@ mod tests {
             approx_vec(rotate(n, v), rotate(q, v));
         }
     }
+
+    #[test]
+    fn t09_conjugate_double_inverts() {
+        // Conjugating twice returns the original quaternion (glam semantics:
+        // only the vector part is sign-flipped, so it is an involution).
+        let mut rng = Lcg(0xC0FF_E515);
+        for it in 0..32 {
+            let q = Quat::from_axis_angle(
+                Vec3::new(rng.next_f32(), rng.next_f32(), rng.next_f32()).normalize(),
+                rng.next_f32() * 6.2831853,
+            );
+            assert!(
+                (q.conjugate().conjugate() - q).length() < 1e-6,
+                "iteration {it}: double conjugate"
+            );
+        }
+    }
+
+    #[test]
+    fn t09_rotate_unit_quat_preserves_length() {
+        // Rotating by a unit quaternion is an orthogonal map: the length of
+        // the vector is preserved. Both our ported `rotate` and glam's
+        // `mul_vec3` must share this invariant for random unit quats.
+        let mut rng = Lcg(0x7A93_C1D2);
+        for it in 0..64 {
+            let q = Quat::from_axis_angle(
+                Vec3::new(rng.next_f32(), rng.next_f32(), rng.next_f32()).normalize(),
+                rng.next_f32() * 6.2831853,
+            );
+            let v = Vec3::new(rng.next_f32(), rng.next_f32(), rng.next_f32());
+            assert!(
+                (rotate(q, v).length() - v.length()).abs() < 1e-5,
+                "iteration {it}: length"
+            );
+            assert!(
+                (q.mul_vec3(v).length() - v.length()).abs() < 1e-5,
+                "iteration {it}: glam length"
+            );
+        }
+    }
 }

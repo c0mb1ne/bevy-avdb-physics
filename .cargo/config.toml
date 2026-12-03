@@ -1,0 +1,15 @@
+# Machine-specific build environment for this project.
+#
+# The system has the *runtime* libs (libX11, libGL, libasound, libwayland,
+# libvulkan) but not the -dev packages, and sudo is not available.
+# The -dev packages were downloaded with `apt-get download` and extracted
+# (no root) into /home/combine/devlibs/extracted. These env vars let
+# pkg-config and the linker find them.
+#
+# If you install the real dev packages later (libasound2-dev,
+# libwayland-dev, libffi-dev), you can delete this file.
+
+[env]
+PKG_CONFIG_PATH = "/home/combine/devlibs/extracted/usr/lib/x86_64-linux-gnu/pkgconfig"
+C_INCLUDE_PATH = "/home/combine/devlibs/extracted/usr/include"
+LIBRARY_PATH = "/home/combine/devlibs/extracted/usr/lib/x86_64-linux-gnu"
