@@ -6,6 +6,9 @@
 //!
 //! t04: trivial app — window, camera, 1 static box, directional light.
 //! t05: app wiring factored into `CorePlugin`; workspace build verified by tests.
+//! t16: 3-block spring chain rendered from the AVBD solver (`SpringChainPlugin`);
+//!      the solver steps in a fixed-timestep `Update` system and writes each
+//!      body's transform; springs render as line segments between anchors.
 //!
 //! Note: Bevy 0.20 API differences vs. 0.19 handled in `core_plugin.rs`:
 //! - Systems no longer take `&mut App`; use `&mut World` / `Commands` params.
@@ -14,15 +17,22 @@
 //! - `Color::RED` and friends are gone; use `Color::srgb(r, g, b)`.
 //! - `Mesh` is an asset now; entities use `Mesh3d(Handle<Mesh>)` together
 //!   with `MeshMaterial3d(Handle<StandardMaterial>)`.
+//! - Meshes cannot be mutated after the render world extracts them
+//!   (`Mesh::insert_attribute` panics with `MESH_EXTRACTED_ERROR`); update
+//!   dynamic lines via the entity `Transform` instead.
 
 mod core_plugin;
+mod physics;
+mod scenes;
 
 use bevy::prelude::*;
 use core_plugin::CorePlugin;
+use physics::SpringChainPlugin;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_plugins(CorePlugin)
+        .add_plugins(SpringChainPlugin)
         .run();
 }
