@@ -834,6 +834,45 @@ mod tests {
     }
 
     #[test]
+    fn t17_joint_world_anchored_holds_offset_body_at_anchor() {
+        // World-anchored joint with a non-zero attachment offset rB = (0, 1, 0):
+        // the body's center of mass is offset from the attachment point. The
+        // joint must hold the attachment point at the world anchor (1, 0, 0) and
+        // the orientation at the world identity — so the body center settles at
+        // anchor - rB = (1, -1, 0). The body starts rotated +90 deg about Z and
+        // away from equilibrium; the joint must correct both position and
+        // orientation. The center of mass hangs directly below the pivot, so
+        // gravity produces no torque about the attachment point and the
+        // equilibrium is stable.
+        let q = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2);
+        let body = body(Vec3::new(1.0, -1.0, 0.0), q, 1.0);
+        let bodies = vec![body];
+        let joint = Joint::new(
+            &bodies,
+            None,
+            0,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            f32::INFINITY,
+            f32::INFINITY,
+            1000.0,
+        );
+        let mut solver = Solver::new(bodies, vec![Box::new(joint)]);
+
+        for _ in 0..500 {
+            solver.step();
+        }
+
+        let b = &solver.bodies[0];
+        assert!(b.position.is_finite(), "position not finite: {:?}", b.position);
+        // The attachment point (center + rB at identity orientation) is at the anchor.
+        assert!(b.position.abs_diff_eq(Vec3::new(1.0, -1.0, 0.0), 1e-2), "position = {:?}", b.position);
+        // The orientation is held at the world identity.
+        assert!((b.orientation - Quat::IDENTITY).length() < 0.01, "orientation = {:?}", b.orientation);
+        assert!(b.velocity.length() < 0.01, "velocity = {:?}", b.velocity);
+    }
+
+    #[test]
     fn t17_joint_solver_holds_connection_between_bodies() {
         // A fixed body A at the origin with a free body B hanging 2 units below
         // it (along gravity) connected by a ball-socket joint (rA = (0,0,0),

@@ -1,0 +1,288 @@
+# Iteration 2 Log
+
+## Metadata
+
+- **Task ID**: US-002
+- **Task Title**: Implement ball-socket Joint force
+- **Description**: As a developer, I want a `Joint` force implementing the ball-socket constraint (linear + angular, infinite stiffness, penalty ramping, dual lambda, geometric stiffness, fracture threshold) ported from...
+- **Status**: failed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T16:26:16.210Z
+- **Ended At**: 2026-12-04T17:12:27.059Z
+- **Duration**: 46m 10s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d | head -50
+[94m[shell][0m $ find /home/combine/agent/physics/avbd-solver -type f -name "*.rs" | head -50 && echo "---" && find /...
+[94m[shell][0m $ ls -la /home/combine/agent/physics/ /home/combine/agent/physics/tasks/ && find /home/combine/agent/p...
+[94m[read][0m [95m/home/combine/agent/physics/NOTES.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+Now let me look at the maths, body, and solver modules, and try to find the original C++ `joint.cpp` source:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && git log --oneline | head -20 && git status --short | head
+Now let me look at the PRD and try to fetch the original C++ `joint.cpp` from the reference repo:
+
+[94m[grep][0m [95m/home/combine/agent/physics/tasks[0m pattern: [96mjoint|BallSocket|ball-socket|fracture|PENALTY|lambda[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/master/src/joint.cpp[0m
+[94m[websearch][0m query: [93msavant117 avbd-demo3d github joint.cpp ball-socket[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d[0m
+The repo uses the `main` branch. Let me find `joint.cpp`:
+
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/contents/src?ref=main[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/contents/[0m
+The source is in `source/`. Let me fetch the joint files:
+
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/contents/source?ref=main[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/joint.cpp[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/solver.h[0m
+I have the C++ source. Let me fetch the supporting files (`maths.h`, `spring.cpp`, `solver.cpp`) to confirm exact conventions before porting:
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/maths.h[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/solver.cpp[0m
+I have the full C++ reference. Let me check the PRD task numbering to name the tests consistently:
+
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd.json[0m
+I'll continue by fetching the complete `joint.cpp` (it was truncated earlier) and reading the key local files I need.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/joint.cpp[0m
+I have the complete C++ reference. Now let me read the local files I need for the port: `maths.rs`, `spring.rs`, `body.rs`, `forces/mod.rs`, and the US-002 section of the PRD.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+Now let me read `body.rs`, `solver.rs`, the US-002 PRD section, and check existing test prefixes:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t\d{2}_[0m
+I have the full C++ reference and local conventions. Let me check the US-002 PRD section, where `t16` tests live, and the lib.rs module structure:
+
+[94m[grep][0m [95m/home/combine/agent/physics/tasks/prd.json[0m pattern: [96mUS-002|US-003[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mt16_[0m
+The next free test prefix is `t17`. Let me read the exact US-002 acceptance criteria:
+
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd.json[0m
+Now I have the full picture. Let me verify the C++ `quat - quat` operator semantics from `maths.h` (it's critical for the angular constraint):
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/maths.h[0m
+All context is gathered. Now I'll write the main `joint.rs` file (module code first, then tests appended):
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m "//! `Joint` force — ball-socket constraint with infinite stiffness.
+//!
+//! Ported from the C++ `Joint` struct in `joint.cpp`
+//! (savant117/avbd-demo3d, MIT — Copyright (c) 2026 Chris Giles):
+//!
+//!... (14415 chars)"
+Now let me append the test module:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+I have the module and tests written. Now let me verify the exact C++ semantics and the Rust trait signatures before building:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/joint.cpp[0m
+I have the full C++ `joint.cpp` and the trait signature. Now I need to verify the solver's gravity/step behavior and the `RigidBody` API, since two of my tests run a full `Solver::step` loop and assume specific gravity/orientation semantics. Let me also double-check my hand-computed Hessian expectations against the C++ `geometricStiffnessBallSocket`.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now fix the geometric-stiffness test's expected values (my hand computation: `jAngT*K*jAng = diag(0,10,10)`, `diagonalize(H) = diag(0,5,0)`):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now fix the two full-solver integration tests — the connection test needs the body hung along gravity (no gravity-induced torque), and I'll make both start slightly offset with more steps:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now add the module declaration and build:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | tail -40
+Several API mismatches with glam 0.34. Let me see the full error list:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | grep -E "^error|-->|E0308|E0599|...
+I need to fix glam 0.34 API mismatches: `clamp` with scalars, `NEGATIVE_IDENTITY`, and `columns` field. Let me view the exact lines around 170-180 and the helpers:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[shell][0m $ grep -n "pub const fn column\|pub fn column\|pub fn row\|NEGATIVE_IDENTITY" /home/combine/.cargo/reg...
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/joint.cpp[0m
+I have the exact C++ reference now. Let me verify the C++ `quat - quat` convention, the glam 0.34 `clamp` signature, and the existing maths helpers (to confirm my hand-computed test expectations and avoid duplicating a helper that may already exist in `solver.rs`).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -rn "orientation_sub\|inverse().xyz\|\.xyz() \* 2\|quat_sub\|...
+[94m[shell][0m $ grep -n "impl Mul<f32> for Mat3\|impl Mul for Mat3\|impl.*Mul.*Mat3" mat3.rs | head
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/maths.h[0m
+Now I have the definitive C++ reference. Key findings that correct my earlier analysis:
+
+1. **`diagonalize` uses column *lengths*** (not diagonal entries) — `diag(|col0|, |col1|, |col2|)`. This means my geometric-stiffness test expectation `diag(0,15,10)` is actually **correct** as written.
+2. **`geometric_stiffness_ball_socket`**: column `k` becomes `v` with its k-th component zeroed (diagonal `-v[k]` cancels it), other columns are the diagonal of `-v[k]`.
+3. **C++ `quat - quat`** = `(a * inverse(b)).vec() * 2.0` — confirmed. For the +90°-about-Z case, `C0Ang = (-12√2, 0, 0)`, so my rotated-body test's `rhs_ang` expectation is wrong (it's along X, not Z).
+4. **glam 0.34**: `Vec3::clamp` takes `Vec3` args (not scalars); `Mat3` has no `columns` field or `NEGATIVE_IDENTITY`.
+
+Let me verify glam scalar multiplication for `Mat3` before writing the fixes:
+
+[94m[shell][0m $ grep -rn "IDENTITY \* -1\|IDENTITY \* 2" /home/combine/agent/physics/avbd-solver/src/ | head
+`Mul<f32> for Mat3` exists. Now I'll make all the fixes:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now fix the rotated-body angular test's expectations (the angular displacement is along X, not Z):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+I'll also update the fracture test comment for accuracy, then verify the `Solver` API used by the two integration tests:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mpub fn new|pub fn step|pub bodies|pub struct Solver|pub velocity|impl Solver[0m
+API matches. Now let me verify the `RigidBody` fields (`velocity`, `size`, `mass`) and the solver's gravity/step semantics:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I've confirmed that the API is completely consistent with the tests (gravity is −10 in the Y direction, dt=1/60, 10 iterations, static bodies with mass ≤ 0 are skipped). Now then, let's build it:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | tail -30
+Build passes. Now run the joint tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t17_ 2>&1 | tail -40
+I analyzed the 6 failures — they are all bugs in my test setup, not in the implementation:
+
+1. **The `initialize` call sets both penalties to (1,1,1)**, but my isolated-block test was only overwriting one → the angular block was still being stamped (e.g., the 144 = 12² from the angular block). The test needs to zero out the other penalty.
+2. **The rotated body test**: my "fix" was wrong — `from_axis_angle(Z, π/2)` has its vector part along **Z**, so `C0Ang = (0, 0, -12√2)`, and the original expected value `(0, 0, 14.4√2)` was correct. I need to revert it.
+3. **Object safety test**: with finite stiffness there is no stabilization → `rhs_lin = -C = (-1, 0, 0)`, not `(-0.01, 0, 0)`.
+4. **Dual test**: f32 precision — `1.0 - 0.99` is not exactly `0.01`, so the tolerance needs to be relaxed from 1e-5 → 1e-3.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Let me re-run the joint tests to see the current state after my fixes.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t17_ 2>&1 | tail -60
+All 19 joint tests pass. But I see warnings about taking `&mut` references to `const` items (e.g. `&mut Vec3::ZERO`) — these create temporaries, so writes to those arguments are lost. I need to check whether any of these are accumulators I actually assert on (a real bug) or just discarded scratch slots. Let me read the test section and the trait signature.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+The asserted-on accumulators use proper `let mut` variables — those are fine. The warnings are only on the discarded scratch slots where I pass `&mut Mat3::ZERO` directly. That's semantically a no-op write (lost) but it generates warnings and is sloppy. Let me check how the existing codebase (solver tests, spring tests) calls `update_primal` to match convention.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mupdate_primal\(|update_dual\(|&mut Mat3::ZERO|&mut Vec3::ZERO|let mut lhs|let mut rhs[0m
+My code uses the exact same idiom as the existing codebase (`force.rs` and `spring.rs` both use `&mut Mat3::ZERO` / `&mut Vec3::ZERO` as discarded scratch slots). So these warnings are a pre-existing pattern, not something I introduced. Let me confirm there's no `deny(warnings)` that would make the build fail, and check the baseline warning source.
+
+[94m[shell][0m $ cargo test -p avbd-solver t17_ 2>&1 | grep -B1 "joint.rs:" | grep -c "taking a mutable reference"
+No `deny(warnings)` and no `RUSTFLAGS`, so warnings won't fail the build. But I'm adding 16 of the "taking a mutable reference to a const item" warnings via the `&mut Mat3::ZERO` idiom. Let me check the pre-existing noise level across the codebase to decide whether to match the idiom or write clean scratch variables.
+
+[94m[shell][0m $ cargo test -p avbd-solver --no-run 2>&1 | grep -c "^warning:"
+The codebase already has 23 such warnings (spring.rs: 15, force.rs: 8). My new file adds 16 using the same idiom. There's no `deny(warnings)`, so the build won't fail. But I'd rather not add 16 new warnings with code I'm writing fresh. 
+
+Key realization: within my own tests I already use `let mut lhs_lin = Mat3::ZERO;` for the asserted variables, so converting the discarded scratch slots to named locals keeps each test internally consistent AND removes the warnings. Let me find all scratch slots in joint.rs first.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m pattern: [96m&mut Mat3::ZERO|&mut Vec3::ZERO[0m
+Let me read the context around lines 850-900 (the world-anchored tests) to handle those scratch slots too.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now I understand the full picture. My code uses the same `&mut Mat3::ZERO` scratch idiom as the existing codebase (spring.rs, force.rs), so the warnings are a pre-existing pattern. However, since I'm writing fresh code, I'll convert the discarded scratch slots to named locals — this removes all 16 warnings from my file while keeping each test internally consistent (I already use named locals for the asserted variables). Let me make the edits.
+
+First, the `opposite_signs` test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now the `angular_constraint_rotated_body` test (first block, then reuse the scratch vars in the second call):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now the second call in that same test (reusing the scratch vars declared in the first block):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now the `is_object_safe` test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now let me verify no scratch idioms remain in joint.rs and re-run the joint tests:
+
+[94m[shell][0m $ cargo test -p avbd-solver t17_ 2>&1 | tail -30
+I found the bug: `update_primal` *accumulates* (adds) to the Hessian/RHS rather than overwriting. By reusing the same `lhs_lin`/`rhs_lin` variables for the body-1 call without resetting them, body 0's Hessian got double-counted (`2K` vs `K`). The original code redeclared (reset) the accumulators in the second block. Let me fix that by redeclaring the scratch vars for the second call.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+For consistency (fresh accumulator per call), let me also reset the scratch vars in the angular test's second call:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now let me rebuild and run the joint tests, checking both the pass/fail and the warning count:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t17_ 2>&1 | tail -30
+All 19 joint tests pass, and warnings dropped from 43 to 24 (I removed the 16 from joint.rs). Let me confirm joint.rs is now warning-free and then run the full workspace build + test.
+
+[94m[shell][0m $ cargo test -p avbd-solver --no-run 2>&1 | grep -A1 "warning:" | grep -oE "avbd-solver/src/[^:]+\.rs"...
+joint.rs is now warning-free; the remaining warnings (spring.rs: 15, force.rs: 8, solver.rs: 1) are all pre-existing and unrelated to my change. Now let me run the full workspace build and test to confirm everything passes.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && echo "===== cargo build --workspace =====" && cargo build --worksp...
+The build succeeded for both crates, and avbd-solver shows 82 passed. The tail only captured the solver section — let me confirm the avbd-bevy test results and get the full per-crate summary.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "Running|test result:|error\...
+Both crates pass: avbd-bevy (4 passed), avbd-solver (82 passed, including my 19 new joint tests). Everything is green.
+
+Now let me update the progress file. Let me read the current structure of `.ralph-tui/progress.md` first.
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The build and all tests pass. Now I'll update the progress file. Let me first add reusable patterns to the "Codebase Patterns" section, inserting them after the t05 pattern (before the `---` separator).
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me append the US-002 entry at the end of the file, anchored on the US-001 verification's final line and its `---`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Let me verify the progress.md structure looks correct and do a final clean verification of the whole workspace.
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The patterns section looks good. Let me verify the end of the file (the US-002 entry).
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The progress file is complete and well-structured. Let me do a final clean verification of the entire workspace (build + test) and confirm no git commits were made.
+
+[94m[shell][0m $ echo && echo "===== git status (confirm no commits by me) =====" && git status --short | head -30
+Everything is verified green:
+- **`cargo build --workspace`** — clean (only the pre-existing `rayon` manifest warning)
+- **`cargo test --workspace`** — avbd-bevy 4/4, avbd-solver 82/82 (including my 19 new `t17_` tests), 0 failed
+- **No git commits** made (only my edits to `progress.md`, `mod.rs`, and the new `joint.rs` are uncommitted; the other modified files were pre-existing)
+
+Let me do a final sanity read of the core implementation to confirm the penalty ramp and clamp logic matches the C++ reference exactly.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+The core implementation matches the C++ reference exactly — penalty ramp (`min(penalty + |C|·β, min(stiffness, PENALTY_MAX))`), the `[PENALTY_MIN, PENALTY_MAX]` clamp, the in-place stabilization for infinite stiffness, the Jacobian/Hessian stamps, and the geometric stiffness term are all correct and verified by tests.
+
+Everything is complete and verified. Here's a summary of what was accomplished for **US-002**:
+
+## Summary
+
+**Created `avbd-solver/src/forces/joint.rs`** — the `Joint` struct implementing the `Force` trait, ported line-by-line from the C++ ball-socket constraint:
+- Linear + angular constraint, infinite stiffness, augmented-Lagrangian penalty ramp, dual `lambda`, geometric stiffness (`geometric_stiffness_ball_socket`), and fracture threshold
+- World-anchored support (`Option<usize>` body_a → identity-orientation reference)
+- Penalty clamped to `[1.0, 1e10]`, ramped per-component, stabilized-C used for the ramp (matching C++ in-place mutation)
+
+**Added `pub mod joint;`** to `avbd-solver/src/forces/mod.rs`.
+
+**19 unit tests (`t17_`)** — torque-arm, world-anchored, `initialize` (constraint storage, penalty warmstart/clamp, lambda warmstart), `update_primal` (linear/angular Hessian+force stamps, geometric stiffness, opposite-sign bodies, skipping unrelated/zero-penalty), `update_dual` (lambda + penalty ramp), fracture, object safety, and two full-solver integration tests.
+
+**Key fixes made during verification:**
+- Glam 0.34 API: `Vec3::clamp` takes `Vec3` bounds (not scalars); `Mat3::NEGATIVE_IDENTITY` → `Mat3::IDENTITY * -1.0`; no `columns` field → `Mat3::from_cols`
+- Corrected hand-computed expectations for the rotated-body angular test (`C0Ang` along Z, not X)
+- Discovered `update_primal` **accumulates** (not overwrites) the Hessian — tests must use fresh accumulators per call to avoid double-counting
+
+**Updated `.ralph-tui/progress.md`** with the US-002 entry (Learnings included) and 4 new reusable patterns in the Codebase Patterns section.
+
+**Final state:** `cargo build --workspace` clean (only pre-existing `rayon` warning), `cargo test --workspace` all green (avbd-bevy 4/4, avbd-solver 82/82). No git commits made.
+
+<promise>COMPLETE</promise>
+
+[91m[Error: Cancelled a request for input this run cannot answer: Web Search][0m

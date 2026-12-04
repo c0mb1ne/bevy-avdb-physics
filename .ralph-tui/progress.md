@@ -82,6 +82,16 @@ and never spawn cargo recursively.
 Use `Mat3::IDENTITY * -1.0` for `-I`. There is no `columns` field (only public
 `m00..m22`); build/update columns with `Mat3::from_cols(c0, c1, c2)` or the fields.
 
+### Solver: world-anchored joint via `Option<usize>` body index (US-003)
+`Joint` stores `body_a: Option<usize>`; `None` = anchored to the world: the
+linear constraint uses the world position `r_a` and the angular constraint uses
+`Quat::IDENTITY` (the C++ null-`bodyA` case). All three trait methods
+(`initialize` / `update_primal` / `update_dual`) must handle the `None` branch;
+`Joint::new` computes `torque_arm` with size A = 0. A world-anchored ball-socket
+joint pins the body fully (position + orientation), so for an equilibrium at
+identity orientation the body center rests at `anchor - r_b` and the center of
+mass should hang directly below the pivot to avoid gravitational torque.
+
 ### Solver: `update_primal` accumulates the Hessian/RHS (US-002)
 `Force::update_primal` *adds* into the `&mut lhs_*`/`rhs_*` accumulators; it does
 not overwrite. In tests, use a fresh zeroed accumulator per call (redeclare the
@@ -153,6 +163,28 @@ Files changed:
 Verification:
 - `cargo build --workspace` — clean (only pre-existing `rayon` manifest warning in the untouched solver crate).
 - `cargo test --workspace` — all pass (avbd-bevy 4/4, avbd-solver 82/82 including the 19 new t17 tests).
+
+---
+
+## 2026-12-04 - US-003
+
+What was implemented:
+- Verified that world-anchored joint support (acceptance criteria 1–4) was already implemented during the US-002 C++ port: `Joint` stores `body_a: Option<usize>` and `None` anchors body B to the fixed world position `r_a` with world identity orientation, in `initialize`, `update_primal` and `update_dual`.
+- Added `t17_joint_world_anchored_holds_offset_body_at_anchor`: a world-anchored joint with non-zero `rB` offset (0, 1, 0) and a body starting rotated +90° about Z and away from equilibrium; after 500 solver steps under gravity the body center settles at `anchor - rB = (1, -1, 0)`, orientation is held at the world identity, velocity is ~0, and all state stays finite.
+- Pre-existing world-anchored tests (`t17_joint_new_world_anchored_uses_body_b_size_only`, `t17_joint_world_anchored_update_primal`, `t17_joint_world_anchored_holds_body_at_anchor`) still pass unchanged.
+
+Files changed:
+- `avbd-solver/src/forces/joint.rs` (added `t17_joint_world_anchored_holds_offset_body_at_anchor`)
+- `.ralph-tui/progress.md` (this entry + pattern)
+
+**Learnings:**
+- US-003's world anchoring shipped as part of the US-002 port (the C++ reference itself has a null-`bodyA` case), so the story's acceptance criteria were already met — always verify prior-story implementation against the current story's criteria before writing new code (the stop condition applies).
+- All pre-existing world-anchored tests used `rB = 0`, leaving the non-zero-`rB` transform path (center of mass offset from the anchor) untested; the equilibrium transform is `anchor - r_b` at identity orientation.
+- A world-anchored ball-socket joint pins position and orientation fully, so gravity only exerts torque about the pivot when the center of mass is off the pivot axis — place the COM directly below the anchor (rB along -Y) for a stable rest equilibrium.
+
+Verification:
+- `cargo build --workspace` — clean (only pre-existing `rayon` manifest warning in the untouched solver crate).
+- `cargo test --workspace` — all pass (avbd-bevy 4/4, avbd-solver 83/83 including the new t17 test).
 
 ---
 
