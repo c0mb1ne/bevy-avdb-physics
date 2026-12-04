@@ -30,10 +30,15 @@
   C++ pointer fields (solver/forces/next) omitted — the Rust solver owns bodies in a Vec.
   5 t10_ tests (mass, moment of inertia, radius, initial state, zero-velocity default).
   cargo build + cargo test green (30 solver + 3 bevy); app ran 25s without crash (RTX 3080, Vulkan).
-  Next: t14 (Solver/step).
+- t11 done: box moment of inertia. Extracted `box_moment_of_inertia(size, mass) -> Vec3`
+  from RigidBody::new (Ix=(y^2+z^2)/12*m, Iy=(x^2+z^2)/12*m, Iz=(x^2+y^2)/12*m — C++ rigid.cpp mapping).
+  Added 7 t11_ tests: Ix/Iy/Iz formulas, unit cube (1/6), density scaling, axis assignment on elongated
+  box, helper-vs-constructor consistency. cargo build + cargo test green (37 solver + 3 bevy);
+  app ran 20s without crash (exit 124, RTX 3080 Vulkan). Next: t14 (Solver/step).
 
 ## Gotchas
 - Rust: `//!` inner doc comments must precede any item incl. `pub mod` (E0753).
 - Bevy 0.20: `World::query::<D>(&mut self)` returns an owned QueryState; use `app.world_mut()`,
   the mutable borrow ends before `.iter(world)` / `.single_mut(world)` (E0596 if misused).
 - Pre-existing `cargo::unused_dependencies` warnings (rayon / avbd-solver) are expected; they don't fail the build.
+- Taskloop check script `/home/combine/agent/taskloop/check.py` is missing in this env (external, not fixable here); t09 criteria were verified manually: cargo build + cargo test green, t09_ tests present, app ran 20s without crash.

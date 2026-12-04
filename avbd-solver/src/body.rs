@@ -45,6 +45,18 @@ pub struct RigidBody {
     pub radius: f32,
 }
 
+/// Moment of inertia of a solid box about its three principal axes —
+/// `rigid.cpp` (`moment[0] = (y*y + z*z)/12*mass`, etc.).
+///
+/// Ix = (y^2 + z^2) / 12 * m, Iy = (x^2 + z^2) / 12 * m, Iz = (x^2 + y^2) / 12 * m
+pub fn box_moment_of_inertia(size: Vec3, mass: f32) -> Vec3 {
+    Vec3::new(
+        (size.y * size.y + size.z * size.z) / 12.0 * mass,
+        (size.x * size.x + size.z * size.z) / 12.0 * mass,
+        (size.x * size.x + size.y * size.y) / 12.0 * mass,
+    )
+}
+
 impl RigidBody {
     /// Construct a box body from `size`, `density`, `friction` and a starting
     /// `position`/`velocity` — C++ `Rigid::Rigid`.
@@ -56,11 +68,7 @@ impl RigidBody {
     pub fn new(size: Vec3, density: f32, friction: f32, position: Vec3, velocity: Vec3) -> Self {
         // Compute mass properties and bounding radius (verbatim from rigid.cpp)
         let mass = size.x * size.y * size.z * density;
-        let moment = Vec3::new(
-            (size.y * size.y + size.z * size.z) / 12.0 * mass,
-            (size.x * size.x + size.z * size.z) / 12.0 * mass,
-            (size.x * size.x + size.y * size.y) / 12.0 * mass,
-        );
+        let moment = box_moment_of_inertia(size, mass);
         let radius = (size * 0.5).length();
 
         Self {
@@ -165,5 +173,80 @@ mod tests {
         assert!((body.velocity - Vec3::ZERO).length() < 1e-6, "velocity = {:?}", body.velocity);
         assert!((body.angular_velocity - Vec3::ZERO).length() < 1e-6, "angular_velocity = {:?}", body.angular_velocity);
         assert!((body.prev_velocity_lin - Vec3::ZERO).length() < 1e-6, "prev_velocity_lin = {:?}", body.prev_velocity_lin);
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_ix() {
+        // Ix = (y^2 + z^2) / 12 * m
+        let body = RigidBody::new(Vec3::new(2.0, 3.0, 4.0), 2.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let expected = (3.0 * 3.0 + 4.0 * 4.0) / 12.0 * body.mass;
+        assert!((body.moment.x - expected).abs() < 1e-5, "Ix = {} expected {}", body.moment.x, expected);
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_iy() {
+        // Iy = (x^2 + z^2) / 12 * m
+        let body = RigidBody::new(Vec3::new(2.0, 3.0, 4.0), 2.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let expected = (2.0 * 2.0 + 4.0 * 4.0) / 12.0 * body.mass;
+        assert!((body.moment.y - expected).abs() < 1e-5, "Iy = {} expected {}", body.moment.y, expected);
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_iz() {
+        // Iz = (x^2 + y^2) / 12 * m
+        let body = RigidBody::new(Vec3::new(2.0, 3.0, 4.0), 2.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let expected = (2.0 * 2.0 + 3.0 * 3.0) / 12.0 * body.mass;
+        assert!((body.moment.z - expected).abs() < 1e-5, "Iz = {} expected {}", body.moment.z, expected);
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_unit_cube() {
+        // Unit cube, unit density: each principal moment is (1 + 1) / 12 = 1/6.
+        let body = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        assert!((body.moment.x - 1.0 / 6.0).abs() < 1e-6, "Ix = {}", body.moment.x);
+        assert!((body.moment.y - 1.0 / 6.0).abs() < 1e-6, "Iy = {}", body.moment.y);
+        assert!((body.moment.z - 1.0 / 6.0).abs() < 1e-6, "Iz = {}", body.moment.z);
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_scales_with_density() {
+        // Same shape, twice the density -> twice the mass -> twice each moment.
+        let body = RigidBody::new(Vec3::new(1.0, 2.0, 3.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let double = RigidBody::new(Vec3::new(1.0, 2.0, 3.0), 2.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        assert!((double.mass - 2.0 * body.mass).abs() < 1e-6, "mass = {}", double.mass);
+        assert!((double.moment.x - 2.0 * body.moment.x).abs() < 1e-6, "Ix = {}", double.moment.x);
+        assert!((double.moment.y - 2.0 * body.moment.y).abs() < 1e-6, "Iy = {}", double.moment.y);
+        assert!((double.moment.z - 2.0 * body.moment.z).abs() < 1e-6, "Iz = {}", double.moment.z);
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_axis_assignment() {
+        // Elongated box (10, 1, 1), unit density: the moment about the long
+        // axis is the smallest. This pins the axis mapping (no transposition):
+        // Ix = (1+1)/12*m, Iy = Iz = (100+1)/12*m with m = 10.
+        let body = RigidBody::new(Vec3::new(10.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        assert!((body.mass - 10.0).abs() < 1e-6, "mass = {}", body.mass);
+        assert!((body.moment.x - 2.0 / 12.0 * 10.0).abs() < 1e-5, "Ix = {}", body.moment.x);
+        assert!((body.moment.y - 101.0 / 12.0 * 10.0).abs() < 1e-5, "Iy = {}", body.moment.y);
+        assert!((body.moment.z - 101.0 / 12.0 * 10.0).abs() < 1e-5, "Iz = {}", body.moment.z);
+        assert!(body.moment.x < body.moment.y, "Ix should be smallest");
+        assert!((body.moment.y - body.moment.z).abs() < 1e-6, "Iy should equal Iz");
+    }
+
+    #[test]
+    fn t11_box_moment_of_inertia_helper_matches_constructor() {
+        // The helper used by RigidBody::new must agree with the constructor's
+        // stored `moment` for arbitrary sizes and densities.
+        for (size, density) in [
+            (Vec3::new(0.5, 1.5, 2.5), 0.1),
+            (Vec3::new(1.0, 1.0, 1.0), 1.0),
+            (Vec3::new(2.0, 3.0, 4.0), 2.0),
+            (Vec3::new(5.0, 0.25, 8.0), 0.75),
+        ] {
+            let body = RigidBody::new(size, density, 0.5, Vec3::ZERO, Vec3::ZERO);
+            let expected = box_moment_of_inertia(size, body.mass);
+            assert!((body.moment - expected).length() < 1e-6,
+                "size = {:?}, density = {}: moment = {:?} expected {:?}", size, density, body.moment, expected);
+        }
     }
 }
