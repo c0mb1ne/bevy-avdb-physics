@@ -123,22 +123,21 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
       "priority": 6,
-      "passes": false,
+      "passes": true,
       "notes": "",
-      "dependsOn": []
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-007",
-      "title": "Implement Manifold (contact) force",
-      "description": "As a developer, I want a `Manifold` force implementing per-contact penalty + lambda, normal-force clamp (≥ 0), friction cone (|t| ≤ μ·n), stick detection, static/dynamic friction switch, contact merging, and COLLISION_MARGIN, so that contacts produce stable, frictional collisions.",
+      "title": "Implement Manifold (contact) force (core)",
+      "description": "As a developer, I want a `Manifold` force implementing the core per-contact response — penalty + dual lambda, normal-force clamp (≥ 0), friction cone (|t| ≤ μ·n), stick detection, and the static/dynamic friction switch — so that contacts produce stable, frictional collisions.",
       "acceptanceCriteria": [
         "Create `avbd-solver/src/forces/manifold.rs` with a `Manifold` struct implementing the `Force` trait.",
         "Implement per-contact penalty + dual lambda.",
         "Clamp the normal force to be non-negative.",
         "Enforce the friction cone (|t| ≤ μ·n) and stick detection (STICK_THRESH).",
         "Implement the static/dynamic friction switch.",
-        "Merge contacts across frames using the feature key.",
-        "Apply COLLISION_MARGIN in contact generation.",
         "Add unit tests verifying contact response on simple configurations.",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
@@ -148,6 +147,25 @@
       "notes": "",
       "dependsOn": [
         "US-006"
+      ]
+    },
+    {
+      "id": "US-026",
+      "title": "Manifold contact merging + COLLISION_MARGIN",
+      "description": "As a developer, I want the `Manifold` force to merge contacts across frames using the feature key and apply COLLISION_MARGIN in contact generation, so that contacts are persistent across frames and the contact force is wired into the solver.",
+      "acceptanceCriteria": [
+        "Merge contacts across frames using the feature key (persistence).",
+        "Apply COLLISION_MARGIN in contact generation.",
+        "Wire the `Manifold` force into `Solver::step()` so a manifold is created for every broad-phase candidate pair.",
+        "Add unit tests verifying contact merging/persistence across frames.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-007"
       ]
     },
     {
@@ -162,12 +180,12 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 8,
+      "priority": 9,
       "passes": false,
       "notes": "",
       "dependsOn": [
         "US-006",
-        "US-007"
+        "US-026"
       ]
     },
     {
@@ -182,11 +200,11 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 9,
+      "priority": 10,
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-007",
+        "US-026",
         "US-008"
       ]
     },
@@ -203,11 +221,11 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 10,
+      "priority": 11,
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-007",
+        "US-026",
         "US-008"
       ]
     },
@@ -224,29 +242,25 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 11,
+      "priority": 12,
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-007",
+        "US-026",
         "US-008"
       ]
     },
     {
       "id": "US-012",
-      "title": "Box pile scene + drag interaction",
-      "description": "As a developer, I want a box pile scene in Bevy with a dropped ball and drag interaction via the `Solver::pick` OBB raycast, so that I can visually verify collisions and enable user interaction.",
+      "title": "Implement Solver::pick (OBB raycast)",
+      "description": "As a developer, I want a `Solver::pick` OBB raycast that finds the body a world ray hits first, so that the app can tell which body the user is pointing at.",
       "acceptanceCriteria": [
-        "Build a box pile scene in Bevy with a dropped ball.",
         "Implement `Solver::pick` (OBB raycast) to pick the body under a mouse ray.",
-        "Add mouse-drag interaction: dragging on a body applies a force/sets velocity so the user can move it.",
-        "The box pile renders and the dropped ball collides with it in the Bevy window.",
-        "Drag interaction works (moving the mouse drags the picked body).",
+        "Add unit tests verifying the raycast returns the correct body (and hit point/normal) for known configurations.",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
-        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
-        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 12,
+      "priority": 13,
       "passes": false,
       "notes": "",
       "dependsOn": [
@@ -255,37 +269,14 @@
       ]
     },
     {
-      "id": "US-013",
-      "title": "Add remaining scenes (flag, card tower, wall-break)",
-      "description": "As a developer, I want additional scenes (flag cloth, card tower, wall-break with breakable joints) in Bevy, so that I can demonstrate the full range of solver capabilities.",
+      "id": "US-027",
+      "title": "Box pile scene + drag interaction",
+      "description": "As a developer, I want a box pile scene in Bevy with a dropped ball and drag interaction via `Solver::pick`, so that I can visually verify collisions and enable user interaction.",
       "acceptanceCriteria": [
-        "Add a flag scene: a mass-spring cloth attached to a 20-segment pole via hard constraints (paper Fig. 5).",
-        "Add a card tower scene (10-block stack as an interactive scene).",
-        "Add a wall-break scene with breakable joints (joints that fracture under load, paper Fig. 13).",
-        "Each scene is selectable and renders in the Bevy window.",
-        "The flag cloth flutters and stays attached to the pole.",
-        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
-        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
-        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
-      ],
-      "priority": 13,
-      "passes": false,
-      "notes": "",
-      "dependsOn": [
-        "US-005",
-        "US-007"
-      ]
-    },
-    {
-      "id": "US-014",
-      "title": "Add bevy_ui controls",
-      "description": "As a user, I want a UI (bevy_ui) with a scene selector, iteration-count slider, gravity toggle, and substep count, so that I can change simulation parameters and scenes at runtime.",
-      "acceptanceCriteria": [
-        "Add a scene selector that switches between the available scenes.",
-        "Add an iteration-count slider that updates the solver's iteration count at runtime.",
-        "Add a gravity toggle that turns gravity on/off at runtime.",
-        "Add a substep-count control that changes the number of substeps per frame.",
-        "UI changes take effect in the simulation without restarting the app.",
+        "Build a box pile scene in Bevy with a dropped ball.",
+        "Add mouse-drag interaction: dragging on a body applies a force/sets velocity so the user can move it (using `Solver::pick`).",
+        "The box pile renders and the dropped ball collides with it in the Bevy window.",
+        "Drag interaction works (moving the mouse drags the picked body).",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
         "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
@@ -294,8 +285,102 @@
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-012",
+        "US-012"
+      ]
+    },
+    {
+      "id": "US-013",
+      "title": "Add flag scene",
+      "description": "As a developer, I want a flag cloth scene in Bevy — a mass-spring cloth attached to a 20-segment pole via hard constraints (paper Fig. 5), so that I can demonstrate cloth simulation.",
+      "acceptanceCriteria": [
+        "Add a flag scene: a mass-spring cloth attached to a 20-segment pole via hard constraints (paper Fig. 5).",
+        "The flag cloth flutters and stays attached to the pole.",
+        "The scene renders in the Bevy window and runs stably for at least 30 seconds without crashing.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
+        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-005",
+        "US-026"
+      ]
+    },
+    {
+      "id": "US-028",
+      "title": "Add card tower scene",
+      "description": "As a developer, I want a card tower scene (10-block stack as an interactive scene) in Bevy, so that I can demonstrate stacking.",
+      "acceptanceCriteria": [
+        "Add a card tower scene (10-block stack as an interactive scene).",
+        "The card tower renders in the Bevy window and runs stably for at least 30 seconds without crashing.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
+        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
         "US-013"
+      ]
+    },
+    {
+      "id": "US-029",
+      "title": "Add wall-break scene (breakable joints)",
+      "description": "As a developer, I want a wall-break scene with breakable joints (joints that fracture under load, paper Fig. 13) in Bevy, so that I can demonstrate joint fracture.",
+      "acceptanceCriteria": [
+        "Add a wall-break scene with breakable joints (joints that fracture under load, paper Fig. 13).",
+        "The wall-break scene renders in the Bevy window and runs stably for at least 30 seconds without crashing.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
+        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-028"
+      ]
+    },
+    {
+      "id": "US-014",
+      "title": "Add bevy_ui scene selector",
+      "description": "As a user, I want a bevy_ui scene selector that switches between the available scenes, so that I can change scenes at runtime.",
+      "acceptanceCriteria": [
+        "Add a scene selector that switches between the available scenes.",
+        "UI changes take effect in the simulation without restarting the app.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
+        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-027",
+        "US-029"
+      ]
+    },
+    {
+      "id": "US-030",
+      "title": "Add bevy_ui parameter controls",
+      "description": "As a user, I want bevy_ui controls for the iteration count, gravity, and substep count, so that I can change simulation parameters at runtime.",
+      "acceptanceCriteria": [
+        "Add an iteration-count slider that updates the solver's iteration count at runtime.",
+        "Add a gravity toggle that turns gravity on/off at runtime.",
+        "Add a substep-count control that changes the number of substeps per frame.",
+        "UI changes take effect in the simulation without restarting the app.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
+        "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-014"
       ]
     },
     {
@@ -312,12 +397,12 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
         "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
       ],
-      "priority": 15,
+      "priority": 20,
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-007",
-        "US-012"
+        "US-026",
+        "US-027"
       ]
     },
     {
@@ -333,7 +418,7 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)",
         "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
       ],
-      "priority": 16,
+      "priority": 21,
       "passes": false,
       "notes": "",
       "dependsOn": [
@@ -342,38 +427,70 @@
     },
     {
       "id": "US-017",
-      "title": "Vertex coloring + rayon-parallel primal step",
-      "description": "As a developer, I want vertex coloring (greedy, parallel Jacobi) and a rayon-parallel primal step, so that the solver scales to large scenes (the main CPU speedup over the sequential C++ demo).",
+      "title": "Implement greedy vertex coloring",
+      "description": "As a developer, I want greedy vertex coloring of bodies so that concurrently updated bodies are not adjacent, so that the primal step can be parallelized.",
       "acceptanceCriteria": [
         "Implement greedy vertex coloring of bodies so concurrent bodies are not adjacent.",
+        "Add unit tests verifying the coloring is valid (no adjacent bodies share a color).",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-031",
+      "title": "Rayon-parallel primal step",
+      "description": "As a developer, I want a rayon-parallel primal step that processes bodies grouped by color, so that the solver scales to large scenes (the main CPU speedup over the sequential C++ demo).",
+      "acceptanceCriteria": [
         "Implement a parallel primal step using rayon that processes bodies grouped by color.",
         "The parallel step produces results equivalent to the sequential step (same or within tolerance).",
         "Add a test comparing parallel vs. sequential step results.",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 17,
+      "priority": 23,
       "passes": false,
       "notes": "",
-      "dependsOn": []
+      "dependsOn": [
+        "US-017"
+      ]
     },
     {
       "id": "US-018",
-      "title": "Upgrade broad phase (spatial hash or BVH)",
-      "description": "As a developer, I want to upgrade the broad phase to a spatial hash grid (or BVH, LBVH-style), so that large scenes (5,000+ boxes) don't suffer O(n²) pair testing.",
+      "title": "Upgrade broad phase: spatial hash grid",
+      "description": "As a developer, I want a spatial hash grid broad phase, so that large scenes (5,000+ boxes) don't suffer O(n²) pair testing.",
       "acceptanceCriteria": [
-        "Implement a spatial hash grid broad phase (or an LBVH-style BVH).",
-        "The broad phase returns the same candidate pairs as the naive O(n²) for small scenes (regression check).",
-        "The broad phase is faster than naive O(n²) on a large scene (e.g. 5,000 boxes).",
+        "Implement a spatial hash grid broad phase.",
         "Add unit tests for the spatial hash (correct pair generation, no missed pairs).",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 18,
+      "priority": 24,
       "passes": false,
       "notes": "",
       "dependsOn": [
         "US-008"
+      ]
+    },
+    {
+      "id": "US-032",
+      "title": "Broad phase integration + performance verification",
+      "description": "As a developer, I want the spatial hash broad phase wired into the solver and verified faster than naive O(n²) on a large scene, so that large scenes (5,000+ boxes) don't suffer O(n²) pair testing.",
+      "acceptanceCriteria": [
+        "The broad phase returns the same candidate pairs as the naive O(n²) for small scenes (regression check).",
+        "The broad phase is faster than naive O(n²) on a large scene (e.g. 5,000 boxes).",
+        "Replace the naive O(n²) broad phase in `Solver::step()` with the spatial hash.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+      ],
+      "priority": 25,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-018"
       ]
     },
     {
@@ -388,12 +505,12 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 19,
+      "priority": 26,
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-017",
-        "US-018"
+        "US-031",
+        "US-032"
       ]
     },
     {
@@ -407,7 +524,7 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 20,
+      "priority": 27,
       "passes": false,
       "notes": "Optional story — treated as a separate later milestone, not part of the core delivery.",
       "dependsOn": [
@@ -416,23 +533,39 @@
     },
     {
       "id": "US-021",
-      "title": "Compare results against the C++ demo",
-      "description": "As a developer, I want to compare my Rust results against the C++ demo (same parameters) on the paper's test scenes, so that I can verify the fidelity of the port.",
+      "title": "Build C++ demo + record reference metrics",
+      "description": "As a developer, I want the C++ AVBD demo built from source with the same test scenes and parameters as the Rust implementation, so that I can record reference results to compare against.",
       "acceptanceCriteria": [
-        "Build the same test scenes in both Rust and C++ with identical parameters.",
-        "Run both and record key metrics (final positions, contact counts, energy).",
-        "Compare results and document discrepancies (within expected f32 tolerance).",
-        "Document which scenes match and which differ, with explanations.",
-        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
-        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+        "Obtain the C++ AVBD demo source (savant117/avbd-demo3d) and build it.",
+        "Build the same test scenes in C++ with identical parameters as the Rust headless tests (US-009, US-010, US-011).",
+        "Run the C++ demos and record key metrics (final positions, contact counts, energy).",
+        "Record the reference results somewhere reviewable (e.g. a notes file) for later comparison."
       ],
-      "priority": 21,
+      "priority": 28,
       "passes": false,
       "notes": "",
       "dependsOn": [
         "US-009",
         "US-010",
         "US-011"
+      ]
+    },
+    {
+      "id": "US-033",
+      "title": "Compare Rust vs C++ results + document",
+      "description": "As a developer, I want to compare my Rust results against the C++ demo (same parameters) on the paper's test scenes, so that I can verify the fidelity of the port.",
+      "acceptanceCriteria": [
+        "Run the Rust headless tests and record key metrics (final positions, contact counts, energy).",
+        "Compare results against the C++ reference recorded in US-021.",
+        "Document which scenes match and which differ, with explanations (within expected f32 tolerance).",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+      ],
+      "priority": 29,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-021"
       ]
     },
     {
@@ -447,32 +580,48 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 22,
+      "priority": 30,
       "passes": false,
       "notes": "",
       "dependsOn": [
-        "US-007",
+        "US-026",
         "US-008"
       ]
     },
     {
       "id": "US-023",
-      "title": "Mass-ratio sweep + friction comparison",
-      "description": "As a developer, I want a mass-ratio sweep and a friction comparison vs. sequential impulse, so that I can validate the solver's robustness on extreme mass ratios and friction (paper Figs. 7/9, 11).",
+      "title": "Mass-ratio sweep",
+      "description": "As a developer, I want a mass-ratio sweep (1:1 up to 50,000:1), so that I can validate the solver's robustness on extreme mass ratios (paper Fig. 7).",
       "acceptanceCriteria": [
         "Implement a mass-ratio sweep (e.g. 1:1 up to 50,000:1).",
         "Record stability metrics across the sweep (no excessive stretching, finite values).",
-        "Implement a friction comparison vs. sequential impulse on the friction-slide scenario.",
         "Document the results and any discrepancies.",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 23,
+      "priority": 31,
       "passes": false,
       "notes": "",
       "dependsOn": [
         "US-002",
         "US-010"
+      ]
+    },
+    {
+      "id": "US-034",
+      "title": "Friction comparison vs sequential impulse",
+      "description": "As a developer, I want a friction comparison of AVBD against sequential impulse on the friction-slide scenario, so that I can validate the solver's friction model (paper Fig. 11).",
+      "acceptanceCriteria": [
+        "Implement a friction comparison vs. sequential impulse on the friction-slide scenario.",
+        "Document the results and any discrepancies.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+      ],
+      "priority": 32,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-023"
       ]
     },
     {
@@ -486,38 +635,56 @@
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 24,
+      "priority": 33,
       "passes": false,
       "notes": "",
       "dependsOn": [
         "US-002",
-        "US-007"
+        "US-026"
       ]
     },
     {
       "id": "US-025",
-      "title": "README with screenshots + performance table",
-      "description": "As a developer, I want the README to include screenshots of each test scene and a performance table, so that the project is well documented and demonstrable.",
+      "title": "README: usage instructions + performance table",
+      "description": "As a developer, I want the README to include usage instructions and a performance table, so that the project is well documented and demonstrable.",
       "acceptanceCriteria": [
         "Ensure the README exists in the repo.",
-        "Include screenshots of each test scene (box pile, pendulum, flag, card tower, wall-break).",
         "Include a performance table (iterations vs. stability, body count vs. FPS).",
         "Include usage instructions (build, run, how to use the UI).",
         "Include the parameter table (from US-024) and links to the paper/references.",
         "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
-      "priority": 25,
+      "priority": 34,
       "passes": false,
       "notes": "",
       "dependsOn": [
         "US-019",
-        "US-021",
+        "US-033",
         "US-024"
+      ]
+    },
+    {
+      "id": "US-035",
+      "title": "README: scene screenshots",
+      "description": "As a developer, I want the README to include screenshots of each test scene (box pile, pendulum, flag, card tower, wall-break), so that the project is demonstrable.",
+      "acceptanceCriteria": [
+        "Include screenshots of each test scene (box pile, pendulum, flag, card tower, wall-break).",
+        "Embed the screenshots in the README.",
+        "cargo build passes (workspace avbd-solver + avbd-bevy compiles cleanly)",
+        "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
+      ],
+      "priority": 35,
+      "passes": false,
+      "notes": "",
+      "dependsOn": [
+        "US-025",
+        "US-027",
+        "US-029"
       ]
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-04T18:40:34.620Z"
+    "updatedAt": "2026-12-04T20:26:25.514Z"
   }
 }

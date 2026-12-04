@@ -50,6 +50,8 @@ pub struct Solver {
     pub iterations: usize,
     /// Per-force stabilization/penalty parameters.
     pub params: SolverParams,
+    /// Total number of times [`Solver::step`] has been called.
+    pub steps: usize,
 }
 
 impl Solver {
@@ -68,11 +70,13 @@ impl Solver {
                 beta_lin: 10000.0,
                 beta_ang: 100.0,
             },
+            steps: 0,
         }
     }
 
     /// Advance the simulation by one timestep — C++ `Solver::step()`.
     pub fn step(&mut self) {
+        self.steps += 1;
         // 1. Broadphase collision detection.
         //    TODO: not yet ported — there is no `Manifold` force yet. The C++
         //    reference creates a `Manifold` for every pair of overlapping

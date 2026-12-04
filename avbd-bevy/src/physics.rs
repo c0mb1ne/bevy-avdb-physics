@@ -65,10 +65,10 @@ pub struct JointHandle {
 pub struct SolverResource {
     /// The AVBD solver — single source of truth for body state.
     pub solver: Solver,
-    /// Accumulated frame time (seconds) waiting to be stepped. Only used by
-    /// the fixed-timestep `step_physics` (spring chain scene / t16 test); the
-    /// pendulum steps once per frame without an accumulator.
-    #[allow(dead_code)]
+    /// Accumulated frame time (seconds) waiting to be stepped. Used by the
+    /// fixed-timestep [`step_physics`] system, which steps the solver a fixed
+    /// number of substeps per frame based on this accumulated time, so the
+    /// simulation is frame-rate independent.
     pub accumulator: f32,
 }
 
@@ -111,9 +111,11 @@ pub fn to_solver_quat(q: Quat) -> SolverQuat {
 /// Step the solver on a fixed timestep, accumulating the frame delta.
 ///
 /// The frame delta is clamped so a long stall (debugger pause, focus loss)
-/// cannot trigger a death spiral of steps. Only used by the spring chain
-/// scene (t16 test); the pendulum steps once per frame without an accumulator.
-#[allow(dead_code)]
+/// cannot trigger a death spiral of steps. The solver is stepped a fixed
+/// number of substeps per frame based on the accumulated time (each substep
+/// is exactly `solver.dt`), so the simulation is frame-rate independent: the
+/// number of solver steps per second is always `1 / dt`, regardless of the
+/// display refresh rate.
 pub fn step_physics(time: ResMut<Time>, mut solver: ResMut<SolverResource>) {
     let frame_delta = time.delta_secs().min(0.1);
     solver.accumulator += frame_delta;
@@ -300,5 +302,36 @@ mod tests {
                 orientation
             );
         }
+    }
+
+    /// t20: fixed timestep + accumulation — the solver steps at a constant rate
+    /// of `1 / dt` regardless of the frame rate. With a 30 Hz frame time
+    /// (`1/30` s per frame) and the solver's fixed `dt = 1/60` s, each frame
+    /// accumulates exactly two substeps, so 30 frames advance exactly 1.0 s of
+    /// simulation time and run exactly 60 solver steps (60 steps/s = 1/dt).
+    #[test]
+    fn t20_fixed_timestep_steps_match_timestep_rate() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(SpringChainPlugin);
+        // Frame time = 1/30 s (30 Hz). The solver steps at dt = 1/60 s, so each
+        // frame accumulates two dt-sized substeps.
+        app.world_mut().insert_resource(TimeUpdateStrategy::ManualDuration(
+            Duration::from_secs_f32(1.0 / 30.0),
+        ));
+        app.update(); // Startup (scene build) + first Update (delta = 0, no step)
+
+        // 30 frames of 1/30 s each = 1.0 s of simulation time.
+        for _ in 0..30 {
+            app.update();
+        }
+
+        let steps = app.world().resource::<SolverResource>().solver.steps;
+        // 1.0 s of simulation time at dt = 1/60 s is exactly 60 steps.
+        assert_eq!(
+            steps, 60,
+            "expected 60 solver steps in 1.0 s (1/dt), got {}",
+            steps
+        );
     }
 }

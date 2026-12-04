@@ -1,0 +1,86 @@
+# Iteration 6 Log
+
+## Metadata
+
+- **Task ID**: US-006
+- **Task Title**: Port OBB-OBB SAT narrow phase
+- **Description**: As a developer, I want the OBB-OBB SAT narrow phase ported from `collide.cpp` (up to 8 contacts, face/edge axes, contact feature keys for persistence), so that I can detect contacts between oriented b...
+- **Status**: failed
+- **Task Completed**: No
+- **Promise Detected**: No
+- **Started At**: 2026-12-04T18:40:35.723Z
+- **Ended At**: 2026-12-04T19:13:20.833Z
+- **Duration**: 32m 45s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -type f -name "*.rs" | head -50 && echo "---" && ls /home/combine/a...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/tasks
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+[94m[shell][0m $ head -100 /home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ find / -name "collide.cpp" 2>/dev/null | grep -v proc | head
+The C++ reference isn't in the repo. Let me fetch `collide.cpp` from the reference repo.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/collide.cpp[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/contents[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/contents/source[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/collide.cpp[0m
+Now let me look at the supporting types: `Manifold::Contact`, `FeaturePair`, and the `orthonormal` helper.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/solver.h[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/maths.h[0m
+I have the full C++ reference. Now let me check the Rust `maths.rs` and `solver.rs` to match existing patterns.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[shell][0m $ head -120 /home/combine/agent/physics/avbd-solver/src/solver.rs
+Now let me check `manifold.cpp` to understand how the collision result is consumed (it will inform the API design for US-007).
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/manifold.cpp[0m
+Now I'll write `collision.rs`. I'll split it into the implementation file first, then add tests.
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m "//! OBB-OBB SAT narrow phase, ported from `collide.cpp`
+//! (savant117/avbd-demo3d, MIT — Copyright (c) 2026 Chris Giles).
+//!
+//! Detects contacts between two oriented boxes (OBBs) using the separati... (20433 chars)"
+Now register the module in `lib.rs` and verify it compiles:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | tail -20
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | grep -E "^error" -A 12 | head -1...
+`box` is a Rust reserved keyword. Let me rename it to `obb` throughout and check the other errors:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && sed -i 's/\bbox\b/obb/g' avbd-solver/src/collision.rs && cargo bui...
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+The incident-face buffer is the 16-vertex array (matching C++ which writes only the first 4). Let me fix the signature to take a slice:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ echo "EXIT: ${PIPESTATUS[0]}"
+Library compiles. Now let me check `RigidBody` fields and the `orthonormal` signature to write the tests.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub fn orthonormal[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m pattern: [96mpub struct RigidBody|pub (position|orientation|size|mass|inertia|friction|restitution|is_kinematic)[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+Let me check the end of collision.rs to append the tests module.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+Before writing tests, I need to verify a critical detail in `test_axis` — whether the best axis is the most-penetrated (most negative separation) or the least. Let me re-check the C++ reference.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/collide.cpp[0m
+I've verified the port matches the C++ reference. Now I'll add the test module, starting with helpers and the first three tests.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+Let me read the full current state of the implementation to verify the test expectations against the actual code.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/collide.cpp[0m
+
+[91m[Error: Response still truncated after two output token limit continuations][0m

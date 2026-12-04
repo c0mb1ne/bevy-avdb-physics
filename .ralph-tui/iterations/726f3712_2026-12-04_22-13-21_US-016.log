@@ -1,0 +1,104 @@
+# Iteration 7 Log
+
+## Metadata
+
+- **Task ID**: US-016
+- **Task Title**: Fixed timestep + accumulation
+- **Description**: As a developer, I want a fixed timestep with an accumulation buffer so that the simulation is frame-rate independent, so that results are consistent regardless of display refresh rate.
+- **Status**: failed
+- **Task Completed**: No
+- **Promise Detected**: No
+- **Started At**: 2026-12-04T19:13:21.857Z
+- **Ended At**: 2026-12-04T19:23:38.966Z
+- **Duration**: 10m 17s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d | head -50 && echo "---" && ls /home/combine/ag...
+Let me look at the current state of the key files.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/NOTES.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mdt[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me check how the solver is constructed in tests and look at the rest of the solver file, plus find all references to the step functions.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy[0m pattern: [96mstep_pendulum_physics|step_physics|\.accumulator|accumulator[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver[0m pattern: [96mSolver \{|Solver\{[0m
+I now have a clear picture. Let me analyze the current state:
+
+- **`step_physics`** in `physics.rs` already implements fixed timestep + accumulator — but it's only used by the spring-chain scene (test-only, marked `#[allow(dead_code)]`).
+- **`step_pendulum_physics`** in `pendulum.rs` (the live scene) steps the solver **once per frame with no accumulator** — this is frame-rate *dependent*.
+- The solver has no step counter, so there's no way to verify steps-per-second.
+
+US-016 wants the live simulation to be frame-rate independent. Let me make the pendulum use the accumulator-based stepping, add a step counter to the solver, and add a verification test. Let me first check the `Cargo.toml` and confirm no other `Solver` struct literals exist.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+The solver is always constructed via `Solver::new` (no struct literals), so adding a `steps` field is safe. Now let me make the edits. First, the solver step counter:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now update `physics.rs` — the accumulator field and `step_physics` docs (they're no longer dead code):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now add the t20 verification test to the `physics.rs` tests module. Let me view the end to place it correctly:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now I'll add the t20 verification test. I'll anchor on the end of the t16 test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now update `pendulum.rs`. First the module doc:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+Now remove the `step_pendulum_physics` function (replaced by the shared `step_physics`):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+Now update the import and the plugin build to use `step_physics`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+Now update the t19 test comments to reflect the accumulator-based stepping:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+Let me verify no stale references remain, then build:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy[0m pattern: [96mstep_pendulum_physics|step_physics|once per frame[0m
+Let me update the stale comment in `main.rs`:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+Now let me build the workspace:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -40
+Build passes (only the pre-existing `rayon` warning). Now run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -60
+A test failed: `t05_workspace_cargo_test_succeeds` (a meta-test that runs the whole workspace as a subprocess). Let me isolate the actual failing test by running the workspace tests directly:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace -- --skip t05_ 2>&1 | grep -E "test result|...
+There are pre-existing failing tests in the `collision` module (`t20_` collision tests) — note these are different from my `t20` bevy test. Let me check whether they were already failing before my change by looking at the actual failure and git status:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib collision:: 2>&1 | grep -E "test r...
+These failures are in `collision.rs` — a module I didn't touch. Let me confirm they're pre-existing by checking git:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status && echo "=== DIFF STAT ===" && git diff --stat && echo ...
+Key finding: `avbd-solver/src/collision.rs` is an **untracked** file (added by prior in-flight work, not by me), and `lib.rs` gained a line (registering `mod collision`). The failing `t20_` collision tests are pre-existing WIP, not from my change. Let me understand the broader context before deciding how to handle them:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/lib.rs && echo "=== PRD (tail) ===" && ta...
+There's a US-006 iteration log and the untracked `collision.rs` is WIP from a *different* story (collision), currently failing. Let me understand its state before deciding how it affects my task:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/iterations/726f3712_2026-12-04_21-40-35_US-006.log[0m
+
+[91m[Error: Session interrupted: user][0m

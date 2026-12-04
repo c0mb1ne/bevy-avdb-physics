@@ -1,15 +1,14 @@
 {
-  "id": "726f3712-4a72-4dc3-be5d-9093ce7b1f9f",
+  "id": "d80e6bd0-dc06-481e-9f2e-866052391c1f",
   "status": "running",
-  "startedAt": "2026-12-04T15:42:57.975Z",
-  "updatedAt": "2026-12-04T18:09:57.287Z",
+  "startedAt": "2026-12-04T19:57:24.181Z",
+  "updatedAt": "2026-12-04T19:58:17.694Z",
   "agentPlugin": "opencode",
   "trackerPlugin": "json",
   "executionScopes": [],
-  "prdPath": "./tasks/prd.json",
-  "currentIteration": 4,
-  "maxIterations": 14,
+  "currentIteration": 0,
+  "maxIterations": 35,
   "totalTasks": 0,
-  "tasksCompleted": 3,
+  "tasksCompleted": 0,
   "cwd": "/home/combine/agent/physics"
 }

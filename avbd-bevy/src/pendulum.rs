@@ -7,24 +7,16 @@
 //! iterations per step (see `PENDULUM_ITERATIONS` in `scenes.rs`) to keep
 //! every segment within 10% of its rest length.
 //!
-//! The solver is stepped exactly once per frame — mirroring the C++ demo's
-//! main loop (`solver->step()` per frame). There is no time accumulator: when
-//! a step takes longer than a frame, the simulation slows down instead of
-//! spiralling.
+//! The solver is stepped on a fixed timestep with an accumulation buffer
+//! (`step_physics` in `physics.rs`): each frame's delta is accumulated and the
+//! solver is stepped a fixed number of substeps (each `dt = 1/60` s) per frame,
+//! so the simulation is frame-rate independent. When a step takes longer than a
+//! frame, the simulation slows down instead of spiralling (the frame delta is
+//! clamped to avoid a death spiral).
 
 use bevy::prelude::*;
 
-use crate::physics::{update_transforms, to_bevy_vec3, JointHandle, SolverResource};
-
-/// Step the solver exactly once per frame.
-///
-/// Mirrors the C++ demo's main loop (`if (!paused) solver->step();`). Without
-/// an accumulator, an expensive step (the 50,000:1 mass-ratio pendulum is
-/// stiff) simply makes the simulation run slower than real time — it cannot
-/// trigger a death spiral of steps.
-pub fn step_pendulum_physics(mut solver: ResMut<SolverResource>) {
-    solver.solver.step();
-}
+use crate::physics::{step_physics, update_transforms, to_bevy_vec3, JointHandle, SolverResource};
 
 /// Reposition each joint's line segment between the connected bodies.
 ///
@@ -81,11 +73,11 @@ impl Plugin for PendulumPlugin {
         app.init_resource::<Assets<StandardMaterial>>();
         app.add_systems(Startup, crate::scenes::build_pendulum);
         app.add_systems(Startup, frame_camera);
-        // Physics steps first, then the visual systems read the fresh solver
-        // state and write it to the entity transforms.
-        app.add_systems(Update, step_pendulum_physics);
-        app.add_systems(Update, update_transforms.after(step_pendulum_physics));
-        app.add_systems(Update, update_joint_lines.after(step_pendulum_physics));
+        // Physics steps first (fixed timestep + accumulation), then the visual
+        // systems read the fresh solver state and write it to the transforms.
+        app.add_systems(Update, step_physics);
+        app.add_systems(Update, update_transforms.after(step_physics));
+        app.add_systems(Update, update_joint_lines.after(step_physics));
     }
 }
 
@@ -120,11 +112,12 @@ mod tests {
         app.add_plugins(MinimalPlugins);
         app.add_plugins(PendulumPlugin);
         // Deterministic time: every `app.update()` after the first advances
-        // exactly 1/60 s (the pendulum steps once per frame regardless).
+        // exactly 1/60 s, so the accumulator-based physics steps the solver
+        // exactly once per frame (the first update has delta = 0, no step).
         app.world_mut().insert_resource(TimeUpdateStrategy::ManualDuration(
             Duration::from_secs_f32(1.0 / 60.0),
         ));
-        app.update(); // Startup (scene build) + first Update (one solver step)
+        app.update(); // Startup (scene build) + first Update (delta = 0, no step)
 
         // Scene was built in lockstep with the solver: 50 boxes + 49 lines.
         {

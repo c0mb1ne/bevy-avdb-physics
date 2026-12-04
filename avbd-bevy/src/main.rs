@@ -11,8 +11,9 @@
 //!      body's transform; springs render as line segments between anchors.
 //! t19: 50-link pendulum is the app's scene (`PendulumPlugin`): fixed anchor,
 //!      48 unit links, heavy end ball (50,000× density), linear-only
-//!      infinite-stiffness joints; the solver steps once per frame like the
-//!      C++ demo, and joints render as line segments between body centers.
+//!      infinite-stiffness joints; the solver steps on a fixed timestep with an
+//!      accumulation buffer (frame-rate independent), and joints render as line
+//!      segments between body centers.
 //!
 //! Note: Bevy 0.20 API differences vs. 0.19 handled in `core_plugin.rs`:
 //! - Systems no longer take `&mut App`; use `&mut World` / `Commands` params.
