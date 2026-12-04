@@ -47,6 +47,24 @@
   6 t12_ tests (initialize bool, stamp lhs/rhs, sign by body, skip unrelated body, dual receives
   params, object-safe via Box<dyn Force>). cargo build + cargo test green (43 solver + 3 bevy);
   app ran 20s without crash (exit 124, RTX 3080 Vulkan). Next: spring force, then Solver/step.
+- t13 done: avbd-solver/src/forces/spring.rs — `Spring` (finite-stiffness distance constraint),
+  ported from spring.cpp. Added `pub mod forces;` to lib.rs (forces/mod.rs + forces/spring.rs).
+  * `Spring::new(bodies, body_a, body_b, r_a, r_b, stiffness, rest)`: rest < 0 is a sentinel that
+    computes rest = |transform(posA,qA,rA) - transform(posB,qB,rB)| (mirrors C++ rest=-1).
+  * `update_primal` skips bodies that are neither body_a nor body_b (t12 convention; C++ else
+    branch assumes the body is B because C++ iterates per-body force lists). d = pA - pB,
+    n = d/dLen, f = stiffness*(dLen - rest); A: jLin = n, jAng = cross(rWorld, n);
+    B: jLin = -n, jAng = -cross(rWorld, n). Stamps outer(jLin,jLin)*k, outer(jAng,jAng)*k,
+    outer(jAng,jLin)*k and rhs jLin*f / jAng*f. dLen <= 1e-6 is a no-op (avoids div-by-zero).
+  * `initialize -> true`; `update_dual` is a no-op (no augmented-Lagrangian duals).
+  10 t13_ tests: rest default/explicit, initialize, Hessian+force stamp (central anchors),
+  opposite signs (Newton's 3rd law), rotated body uses world offset, skips unrelated body,
+  degenerate distance no-op, dual no-op, object-safe via Box<dyn Force>.
+  NOTE: dropped two "behavioral" mini-solver tests — without a full VBD step (velocity +
+  inertial update) the M/dt^2 inertia term pins bodies near their initial positions, so they
+  don't converge to rest length; they test the solver, not the force. Unit tests suffice here.
+  cargo build + cargo test green (53 solver + 3 bevy); app ran 20s without crash (exit 124,
+  RTX 3080 Vulkan). Next: Solver struct + step loop.
 
 ## Gotchas
 - Rust: `//!` inner doc comments must precede any item incl. `pub mod` (E0753).
