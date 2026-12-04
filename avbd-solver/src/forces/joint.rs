@@ -939,4 +939,102 @@ mod tests {
         assert!((rhs_lin - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-6, "rhs_lin = {:?}", rhs_lin);
         force.update_dual(&params(), &bodies);
     }
+
+    /// US-004: headless pendulum chain.
+    ///
+    /// Builds a 50-body pendulum of ball-socket joints. Body 0 is fixed
+    /// (mass 0) to anchor the chain; the final body (index 49) carries 50,000x
+    /// the mass of the other 48 bodies (unit-density unit cubes). The chain is
+    /// released from a 30-degree tilt and stepped headlessly. We assert that the
+    /// hard-constraint joints keep every segment within a tolerance of its rest
+    /// length (no excessive stretching), that the heavy end ball actually swings,
+    /// and that all positions and velocities stay finite (no NaN/Inf).
+    ///
+    /// The joints are linear-only (`stiffness_ang = 0.0`) so the links rotate
+    /// freely and swing, matching the C++ `sceneRope` / `sceneHeavyRope` setup;
+    /// the `r_a` / `r_b` offsets keep the centres 1 unit apart while the
+    /// attachment points coincide.
+    #[test]
+    fn t18_pendulum_heavy_end_50000_to_1_holds_and_swings() {
+        const N: usize = 50;
+        const TILT: f32 = 30.0 * std::f32::consts::PI / 180.0;
+        const MASS_RATIO: f32 = 50_000.0;
+        const REST: f32 = 1.0;
+        /// A segment may not stretch or compress by more than 10% of rest length.
+        const SEG_TOL: f32 = 0.1;
+        /// The heavy ball must move by more than this to count as swinging.
+        const SWING_EPS: f32 = 1.0;
+        const STEPS: usize = 100;
+        const ITERATIONS: usize = 500;
+
+        let tilt = Quat::from_axis_angle(Vec3::Z, TILT);
+        let mut bodies = Vec::with_capacity(N);
+        for i in 0..N {
+            let density = if i == 0 {
+                0.0 // fixed anchor
+            } else if i == N - 1 {
+                MASS_RATIO // heavy end ball
+            } else {
+                1.0
+            };
+            // Tilt the whole chain about Z so the ball swings on release.
+            let pos = Vec3::new((i as f32) * TILT.sin(), -(i as f32) * TILT.cos(), 0.0);
+            bodies.push(body(pos, tilt, density));
+        }
+
+        let r_a = Vec3::new(0.0, -0.5, 0.0);
+        let r_b = Vec3::new(0.0, 0.5, 0.0);
+        let mut forces: Vec<Box<dyn Force>> = Vec::with_capacity(N - 1);
+        for i in 0..N - 1 {
+            forces.push(Box::new(Joint::new(
+                &bodies,
+                Some(i),
+                i + 1,
+                r_a,
+                r_b,
+                f32::INFINITY, // infinite linear stiffness
+                0.0, // no angular stiffness -> links rotate and swing freely
+                f32::INFINITY, // no fracture
+            )));
+        }
+
+        let mut solver = Solver::new(bodies, forces);
+        solver.iterations = ITERATIONS;
+
+        let ball_start = solver.bodies[N - 1].position;
+        let mut max_seg_dev = 0.0f32;
+        let mut max_displacement = 0.0f32;
+        for _ in 0..STEPS {
+            solver.step();
+            for i in 0..N - 1 {
+                let d = (solver.bodies[i].position - solver.bodies[i + 1].position).length();
+                max_seg_dev = max_seg_dev.max((d - REST).abs());
+            }
+            let d = (solver.bodies[N - 1].position - ball_start).length();
+            max_displacement = max_displacement.max(d);
+        }
+
+        // 1. No excessive stretching: every segment stays within tolerance of rest.
+        assert!(
+            max_seg_dev < SEG_TOL,
+            "a segment stretched by more than the tolerance: max deviation = {} (tol = {})",
+            max_seg_dev,
+            SEG_TOL
+        );
+
+        // 2. The heavy end ball swings (its position varies over time).
+        assert!(
+            max_displacement > SWING_EPS,
+            "heavy end ball did not swing: max displacement = {} (expected > {})",
+            max_displacement,
+            SWING_EPS
+        );
+
+        // 3. All positions and velocities remain finite (no NaN/Inf).
+        for body in &solver.bodies {
+            assert!(body.position.is_finite(), "body position not finite: {:?}", body.position);
+            assert!(body.velocity.is_finite(), "body velocity not finite: {:?}", body.velocity);
+            assert!(body.orientation.is_finite(), "body orientation not finite: {:?}", body.orientation);
+        }
+    }
 }

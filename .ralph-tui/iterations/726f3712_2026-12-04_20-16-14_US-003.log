@@ -1,0 +1,83 @@
+# Iteration 3 Log
+
+## Metadata
+
+- **Task ID**: US-003
+- **Task Title**: Support world-anchored joints
+- **Description**: As a developer, I want a joint whose body A is null to attach to a fixed world position, so that I can anchor a chain to the scene (e.g. the top of a pendulum).
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T17:16:14.747Z
+- **Ended At**: 2026-12-04T17:20:36.575Z
+- **Duration**: 4m 21s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d | head -50
+[94m[shell][0m $ ls /home/combine/agent/physics/avbd-solver/src /home/combine/agent/physics/avbd-solver/src/forces /h...
+[94m[shell][0m $ cd /home/combine/agent/physics && git status && git log --oneline | head -20
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+The solver's `Joint` already supports a null body A. Let me check the PRD to understand what US-003 specifically requires beyond that.
+
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+Now let me check the prd.json and the solver to fully verify the current state:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && python3 -c " import json with open('tasks/prd.json') as f:     d =...
+Let me look at the maths module and the body to fully understand the world-anchored path, then verify the current state builds and tests pass:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -5
+Build passes. Now let me run the full test suite to verify the current state:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -30
+All 82 solver tests pass and the build is clean. Let me confirm the Bevy side also passes and check the current state of the world-anchored support:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "Running|test result|error"
+All tests pass (avbd-bevy 4/4, avbd-solver 82/82). The solver's `Joint` already supports world-anchored mode (`body_a: Option<usize>`), and it was implemented as part of the US-002 C++ port — the C++ reference itself has the null `bodyA` case, and it has been faithfully ported with tests.
+
+One coverage gap remains: all existing world-anchor tests use `rB = 0`. The "produces correct transform" criterion is only fully verified when the attachment offset is non-zero (in which case the body's equilibrium position is `anchor - rB`, and the correct orientation is the world identity). Let's add one focused unit test for this case:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now let me run the new test to verify it passes:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t17_joint_world_anchored 2>&1 | tail -15
+The new test passes. Let me check those warnings — I need to verify they're pre-existing and not introduced by my change:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --no-run 2>&1 | grep -E "^warning|--> " ...
+[94m[shell][0m $ git stash pop
+[94m[shell][0m $ cargo test -p avbd-solver --no-run 2>&1 | grep -B1 "joint.rs" | head
+All 27 warnings are pre-existing (in the older test code of force.rs/spring.rs) and are not affected by my changes. Next, I'll run the final full verification:
+
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "Running|test result|error"
+All green: build is clean, tests are avbd-bevy 4/4 + avbd-solver 83/83 (82 existing + 1 new). Let me check the changes in the existing prd.json and see if there's anything to sync:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff tasks/prd.json | head -60
+That's just an engine timestamp update. Now let me document the learnings in `.ralph-tui/progress.md`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final review of the complete change set:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/forces/joint.rs | head -60 && cargo test ...
+US-003 is complete. Summary:
+
+**Status**: The world-anchored joint support was already implemented during the US-002 C++ port (the C++ reference itself has the null-`bodyA` case), so I verified all acceptance criteria against the existing implementation and filled the one coverage gap.
+
+**Acceptance criteria verification**:
+1. ✅ `Joint` supports world-anchored mode — `body_a: Option<usize>`; `Joint::new(&bodies, None, body_b, r_a, r_b, ...)` anchors to the world
+2. ✅ Constraint applied relative to fixed world position/orientation — `initialize`/`update_primal`/`update_dual` all use world position `r_a` + `Quat::IDENTITY` for the `None` branch
+3. ✅ Unit tests — `t17_joint_world_anchored_holds_body_at_anchor` (existing, 500 solver steps under gravity) plus a new `t17_joint_world_anchored_holds_offset_body_at_anchor` covering the non-zero `rB` offset path (COM offset from anchor, initially rotated body → settles at `anchor - rB` with identity orientation)
+4. ✅ Solver handles null body A without panicking and produces correct transforms — verified by the full-solver integration tests
+5. ✅ `cargo build --workspace` — clean (only pre-existing `rayon` manifest warning)
+6. ✅ `cargo test --workspace` — all pass: avbd-bevy 4/4, avbd-solver 83/83 (82 existing + 1 new; nothing deleted or weakened)
+
+**Files changed**:
+- `avbd-solver/src/forces/joint.rs` — added `t17_joint_world_anchored_holds_offset_body_at_anchor`
+- `.ralph-tui/progress.md` — US-003 entry + world-anchored joint pattern
+
+<promise>COMPLETE</promise>

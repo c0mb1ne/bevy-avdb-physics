@@ -101,6 +101,27 @@ locals), otherwise a second body's contribution doubles the first.
 `Solver` applies gravity as `Vec3::new(0, gravity, 0)` (Bevy Y-up), unlike the
 C++ reference (Z-up). Hanging/anchor tests must place bodies along −Y.
 
+### Solver: fixed anchor via a mass-0 body, not a world-anchored joint (US-004)
+A world-anchored `Joint` pins body B's position *and* orientation (angular
+constraint at `Quat::IDENTITY`), which kills any swing. To anchor the end of a
+pendulum chain while letting it rotate, make body 0 a mass-0 body
+(density 0.0): the primal loop skips non-positive-mass bodies, so body 0 stays
+at its position while the linear-only joint between it and body 1 only
+constrains the attachment points. Linear-only joints (`stiffness_lin =
+f32::INFINITY`, `stiffness_ang = 0.0`) let each link rotate freely — the
+measured segment deviation was identical with or without angular stiffness,
+and angular stiffness adds no rigidity benefit.
+
+### Solver: 50,000:1 mass ratios converge but with a transient stretch (US-004)
+An extreme mass ratio (heavy end ball 50,000× the link mass) with linear-only
+ball-socket joints converges over time: the *final* segment deviation shrinks
+with iterations (~0.004 at 500 iters) but the *max-over-run* is dominated by
+the initial transient and scales with both the mass ratio and the swing energy.
+Tolerate the max-over-run (e.g. 0.1 on a 1.0 rest length) rather than asserting
+per-step exactness. `Solver::iterations` is public and settable; with 500
+iterations a 50-body chain × 100 steps takes ~10s — keep such tests under
+~15s since `t05_` runs the whole workspace as a child process.
+
 ---
 
 ## 2026-12-04 - US-001
@@ -185,6 +206,29 @@ Files changed:
 Verification:
 - `cargo build --workspace` — clean (only pre-existing `rayon` manifest warning in the untouched solver crate).
 - `cargo test --workspace` — all pass (avbd-bevy 4/4, avbd-solver 83/83 including the new t17 test).
+
+---
+
+## 2026-12-04 - US-004
+
+What was implemented:
+- Added `t18_pendulum_heavy_end_50000_to_1_holds_and_swings` to `avbd-solver/src/forces/joint.rs`: a headless 50-body pendulum chain of ball-socket joints. Body 0 is a mass-0 anchor (density 0.0, fixed in place by the primal loop), bodies 1–48 are unit-density unit cubes, and body 49 carries 50,000× the mass (density 50,000.0). The 49 joints are linear-only (`stiffness_lin = f32::INFINITY`, `stiffness_ang = 0.0`, `fracture = f32::INFINITY`) with attachment offsets `r_a = (0, -0.5, 0)`, `r_b = (0, 0.5, 0)` so centers stay 1 unit apart while attachment points coincide. The chain is released from a 30° tilt about Z and stepped 100 solver steps at 500 iterations.
+- Assertions: (1) max segment deviation over the whole run < 0.1 (10% of rest length) — no excessive stretching; (2) heavy end ball displacement from its start position > 1.0 — it actually swings; (3) all body positions, velocities, and orientations remain finite (no NaN/Inf).
+
+Files changed:
+- `avbd-solver/src/forces/joint.rs` (added `t18_pendulum_heavy_end_50000_to_1_holds_and_swings`)
+- `.ralph-tui/progress.md` (this entry + patterns)
+
+**Learnings:**
+- A world-anchored `Joint` pins position *and* orientation, which kills the swing; anchoring via a mass-0 body (density 0.0) lets body 0 stay fixed in place while body 1 is only constrained linearly and is free to rotate.
+- `r_a = r_b = 0` would collapse the chain (centers forced to coincide); offsets of ±0.5 along Y keep the 1-unit rest length between centers.
+- At the 50,000:1 ratio the constraint converges over time: max-over-run segment deviation is transient-dominated (~0.033 with 500 iters) while the final deviation is ~0.008; the test asserts on the max-over-run with a 0.1 tolerance for robustness.
+- The heavy ball's swing is real: over 100 steps at 30° tilt its x-range was ~5.65 units and its max displacement from the start position was ~6.60 units (well above the 1.0 threshold).
+- The test runs in ~10s; the existing 83-test solver suite finishes in ~0.05s, so the new test is the suite's dominant runtime. Keep it under ~15s since `t05_` runs the whole workspace as a child process.
+
+Verification:
+- `cargo build --workspace` — clean (only pre-existing warnings in untouched solver crate: 23 `const_item_mutation` + 1 non-mut variable, all present on clean tree).
+- `cargo test --workspace` — all pass (avbd-bevy 4/4, avbd-solver 84/84 including the new t18 test).
 
 ---
 
