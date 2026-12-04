@@ -1,0 +1,116 @@
+# Iteration 7 Log
+
+## Metadata
+
+- **Task ID**: US-011
+- **Task Title**: Headless ball-on-chain-mail test
+- **Description**: As a developer, I want a headless test of a ball dropped on a chain-mail of boxes that stays intact, so that I can verify contact robustness (paper Fig. 12).
+- **Status**: failed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T21:54:12.405Z
+- **Ended At**: 2026-12-04T22:04:35.044Z
+- **Duration**: 10m 22s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ ls /home/combine/agent/physics && cat /home/combine/agent/physics/Cargo.toml 2>/dev/null
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mchain|mail|ball[0m
+[94m[shell][0m $ cat /home/combine/agent/physics/GOAL.md 2>/dev/null | head -80
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ find / -name "scenes.h" -path "*avbd*" 2>/dev/null | head
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ find /home /root /tmp -maxdepth 4 -iname "*avbd*" -not -path "/home/combine/agent/physics/*" 2>/dev/...
+[94m[shell][0m $ sed -n '160,200p' /home/combine/agent/physics/PLAN.md
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/scenes.h[0m
+The main branch `scenes.h` has no chain-mail scene. Let me search the C++ repo for it.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/solver.cpp[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/contents/source[0m
+[94m[websearch][0m query: [93mavbd-demo3d chain mail scene ball dropped boxes "sceneChainMail" OR "chain mail"[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/branches[0m
+No chain-mail scene in the C++ reference. Let me check the paper (Fig. 12) for the setup details.
+
+[94m[websearch][0m query: [93mAVBD augmented vertex block descent paper chain mail ball boxes figure 12[0m
+[94m[websearch][0m query: [93m"vertex block descent" rigid body SIGGRAPH 2025[0m
+[94m[webfetch][0m [96mhttps://arxiv.org/list/cs.GC/2025/recent[0m
+[94m[webfetch][0m [96mhttps://export.arxiv.org/api/query?list_id=cs.GC&search_query=block+descent+rigid+body&max_results=20[0m
+[94m[webfetch][0m [96mhttps://export.arxiv.org/api/query?search_query=all:%22augmented+vertex+block+descent%22&max_results=5[0m
+[94m[webfetch][0m [96mhttps://export.arxiv.org/api/query?search_query=all:%22vertex+block+descent%22&max_results=5[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/README.md[0m
+[94m[webfetch][0m [96mhttps://export.arxiv.org/api/query?search_query=all:%22Chris+Giles%22&max_results=10[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/.git 2>/dev/null | head
+[94m[webfetch][0m [96mhttps://graphics.cs.utah.edu/research/projects/avbd/[0m
+[94m[webfetch][0m [96mhttps://export.arxiv.org/api/query?search_query=all:%22Augmented+Vertex+Block+Descent%22&max_results=5[0m
+Let me try to get the paper itself to see Fig. 12's exact setup.
+
+[94m[webfetch][0m [96mhttps://dl.acm.org/doi/10.1145/3697360[0m
+[94m[webfetch][0m [96mhttps://www.acm.org/tog/2025/4/tog444-1242[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/main.cpp[0m
+The C++ reference has no chain-mail scene, so I'll design it from the acceptance criteria. Let me study the existing test patterns in `solver.rs` to match style.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me look at the test module's imports and the end of the file to plan where to add the test.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && wc -l avbd-solver/src/solver.rs && grep -n "mod tests" avbd-solver...
+Let me prototype the scene in a scratch test to measure actual solver behavior before finalizing assertions. I'll add a temporary debug test.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t22_scratch_chain_mail_debug -- --nocapt...
+The scene works beautifully. The ball settles at (0.55, 2.0798, 0.55) on top of the lattice, all boxes stay in their lattice positions (deviations ~1e-4), and the ball contacts 4 boxes. Let me finalize the test with proper assertions, replacing the scratch version.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -15
+The reserved keyword `box` — fixing it to `cube` per the known gotcha:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^error|^warning: unused|Fi...
+Build passes (only the pre-existing `rayon` warning). Now the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^error|test result|running|...
+`abs_diff_eq` is a `Vec3` method in glam, not for scalars. Let me check how the codebase compares scalars:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mabs_diff_eq|\)\.abs\(\) <[0m
+The codebase pattern for scalar comparison is `(a - b).abs() < eps`. Fixing the four occurrences:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^error|test result|running ...
+All tests passed (122 solver + 6 bevy = 128, up from 127 with the new `t22` test added). Now I'll update `progress.md`. Let me check the relevant sections:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "^## \|^# " .ralph-tui/progress.md | head -40 && echo "---...
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me verify the final test code looks clean, then append to progress.md:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Test is clean. Now appending to progress.md — first the new pattern at the top:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ the 1 new test passes). - No git commits made (engine commits automatically). EOF echo "done" && tai...
+Final verification — clean full build/test run and check the working tree:
+
+[94m[shell][0m $ git status --short
+All done. US-011 is complete:
+
+**What was implemented** — `t22_solver_ball_on_chain_mail_stays_intact` in `avbd-solver/src/solver.rs`:
+- A 5×5 chain-mail lattice of unit cubes (density 1, friction 0.5, 1.1 spacing → 0.1 gaps) resting on a fixed ground, with a 1.2-cube "ball" (no sphere body exists in this solver) dropped from rest at (0.55, 4.0, 0.55), straddling the four central boxes symmetrically — a multi-contact stress test.
+- **Lattice intact**: every box stays within 0.05 of its lattice position (measured drift ~1e-4), at its lattice height, and un-tipped (orientation within 0.01 of identity).
+- **Ball at rest on top**: centre y ≈ 2.08 (matches 1.5 + 0.6 − 0.01 margin prediction), no sideways drift, velocity/angular velocity < 1e-3 (measured ~1e-5).
+- **Finiteness**: all positions/velocities checked finite at every one of 600 steps; orientations and angular velocities finite at the end; ground never moves.
+
+**Notes**: The C++ reference has no chain-mail scene (verified — `scenes.h` lacks it) and the paper isn't on arXiv, so the scene was designed from the acceptance criteria, with tolerances validated empirically via a scratch debug test before finalizing. Two gotchas were hit along the way: `box` is a reserved keyword (renamed to `cube`) and `abs_diff_eq` only exists on glam vectors (switched to `(a - b).abs() < eps` per the codebase pattern).
+
+**Validation**:
+- `cargo build --workspace`: passes (only pre-existing `rayon`/`criterion` warnings)
+- `cargo test --workspace`: **122 solver + 6 bevy = 128 passing, 0 failed**
+- `.ralph-tui/progress.md`: appended `## 2026-12-05 - US-011` section and a new "Chain-mail lattice scene" pattern at the top
+- No git commits made
+
+<promise>COMPLETE</promise>
+
+[91m[Error: Cancelled a request for input this run cannot answer: Web Search][0m

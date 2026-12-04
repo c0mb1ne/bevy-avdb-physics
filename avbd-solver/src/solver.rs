@@ -33,7 +33,7 @@ use crate::body::RigidBody;
 use crate::collision::broad_phase;
 use crate::force::{Force, SolverParams};
 use crate::forces::manifold::Manifold;
-use crate::maths::{self, Mat3, Quat, Vec3};
+use crate::maths::{self, rotate, Mat3, Quat, Vec3};
 
 /// The AVBD solver: owns the bodies, the forces, and the step logic.
 ///
@@ -55,6 +55,23 @@ pub struct Solver {
     pub params: SolverParams,
     /// Total number of times [`Solver::step`] has been called.
     pub steps: usize,
+}
+
+/// A hit reported by [`Solver::pick`]: the body the ray strikes first, the hit
+/// point and the outward normal of the face it struck.
+///
+/// Both [`PickHit::local`] and [`PickHit::normal`] are in the hit body's
+/// **local frame** (before the body's position/orientation is applied),
+/// matching the C++ reference, which writes the hit point into the body-local
+/// `local` parameter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PickHit {
+    /// Index of the hit body in [`Solver::bodies`].
+    pub body: usize,
+    /// Hit point in the body's local frame.
+    pub local: Vec3,
+    /// Outward normal of the struck face in the body's local frame.
+    pub normal: Vec3,
 }
 
 impl Solver {
@@ -185,6 +202,142 @@ impl Solver {
         for force in self.forces.iter_mut() {
             force.update_dual(&self.params, &self.bodies);
         }
+    }
+
+    /// Ray-cast against every dynamic body's oriented bounding box (OBB slab
+    /// test) and return the body the ray hits first — C++ `Solver::pick`.
+    ///
+    /// The ray is transformed into each body's local frame (inverting its
+    /// orientation and subtracting its position), then the standard OBB slab
+    /// test runs: for each axis the near/far distances to the two box faces
+    /// are computed, and the ray hits only if every axis keeps the near
+    /// distance ahead of the far one. Bodies with `mass <= 0` (static) are
+    /// skipped.
+    ///
+    /// Returns [`None`] when the ray misses every dynamic body. The hit point
+    /// and normal are reported in the hit body's local frame (see
+    /// [`PickHit`]).
+    pub fn pick(&self, origin: Vec3, dir: Vec3) -> Option<PickHit> {
+        const EPSILON: f32 = 1.0e-6;
+        let mut best_t = f32::INFINITY;
+        let mut best_body: Option<usize> = None;
+        let mut best_local = Vec3::ZERO;
+        let mut best_normal = Vec3::ZERO;
+
+        // Ray-cast against each OBB by transforming the ray into body local space.
+        for (idx, body) in self.bodies.iter().enumerate() {
+            if body.mass <= 0.0 {
+                continue;
+            }
+
+            let inv_rot = body.orientation.conjugate();
+            let o = rotate(inv_rot, origin - body.position);
+            let d = rotate(inv_rot, dir);
+            let half = body.size * 0.5;
+
+            let mut t_enter = 0.0;
+            let mut t_exit = f32::INFINITY;
+            let mut hit = true;
+            // The axis whose near (resp. far) face set `t_enter` (resp.
+            // `t_exit`); used to choose the struck face's normal.
+            let mut t_enter_axis: Option<usize> = None;
+            let mut t_exit_axis: Option<usize> = None;
+
+            for i in 0..3 {
+                if d[i].abs() < EPSILON {
+                    if o[i] < -half[i] || o[i] > half[i] {
+                        hit = false;
+                        break;
+                    }
+                    continue;
+                }
+
+                let inv_d = 1.0 / d[i];
+                let mut t0 = (-half[i] - o[i]) * inv_d;
+                let mut t1 = (half[i] - o[i]) * inv_d;
+                if t0 > t1 {
+                    std::mem::swap(&mut t0, &mut t1);
+                }
+
+                if t0 > t_enter {
+                    t_enter = t0;
+                    t_enter_axis = Some(i);
+                }
+                if t1 < t_exit {
+                    t_exit = t1;
+                    t_exit_axis = Some(i);
+                }
+                if t_enter > t_exit {
+                    hit = false;
+                    break;
+                }
+            }
+
+            if !hit {
+                continue;
+            }
+
+            // C++: `tHit = tEnter >= 0.0 ? tEnter : tExit` — `t_enter` is
+            // initialised to 0 and only ever increased, so the `t_exit` branch
+            // is unreachable; kept for faithfulness to the reference.
+            let t_hit = if t_enter >= 0.0 { t_enter } else { t_exit };
+            if t_hit < 0.0 {
+                continue;
+            }
+
+            if t_hit < best_t {
+                best_t = t_hit;
+                best_body = Some(idx);
+                best_local = o + d * t_hit;
+                best_normal = pick_face_normal(t_enter_axis, t_exit_axis, d);
+            }
+        }
+
+        best_body.map(|body| PickHit {
+            body,
+            local: best_local,
+            normal: best_normal,
+        })
+    }
+}
+
+/// Outward normal of the face the ray struck, in the body's local frame.
+///
+/// When the ray arrives from outside the box, the struck face is the *entry*
+/// face (the axis that set `t_enter`); its outward normal points opposite to
+/// the ray direction. When the ray starts inside (or exactly on) the box, no
+/// axis sets `t_enter` and the hit is the *exit* face (the axis that set
+/// `t_exit`); its outward normal points along the ray direction.
+fn pick_face_normal(t_enter_axis: Option<usize>, t_exit_axis: Option<usize>, dir: Vec3) -> Vec3 {
+    match (t_enter_axis, t_exit_axis) {
+        (Some(i), _) => {
+            let axis = axis_unit(i);
+            if dir[i] > 0.0 {
+                -axis
+            } else {
+                axis
+            }
+        }
+        (None, Some(i)) => {
+            let axis = axis_unit(i);
+            if dir[i] > 0.0 {
+                axis
+            } else {
+                -axis
+            }
+        }
+        // Degenerate zero ray: no face is well defined.
+        (None, None) => Vec3::ZERO,
+    }
+}
+
+/// Local-frame unit axis vector for OBB slab axis `i` (0 = X, 1 = Y, 2 = Z).
+#[inline]
+fn axis_unit(i: usize) -> Vec3 {
+    match i {
+        0 => Vec3::X,
+        1 => Vec3::Y,
+        _ => Vec3::Z,
     }
 }
 
@@ -975,5 +1128,167 @@ mod tests {
         // The ball is at rest.
         assert!(ball.velocity.length() < 1e-3, "ball still moving: velocity = {:?}", ball.velocity);
         assert!(ball.angular_velocity.length() < 1e-3, "ball still rotating: angular velocity = {:?}", ball.angular_velocity);
+    }
+
+    /// t23: OBB raycast (`pick`) — a ray at a unit cube at the origin entering
+    /// through the z = -0.5 face hits body 0 with hit point (0, 0, -0.5) and
+    /// outward normal (0, 0, -1), both in the body's local frame.
+    #[test]
+    fn t23_solver_pick_unit_cube_front_face() {
+        let cube = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let solver = Solver::new(vec![cube], vec![]);
+
+        let hit = solver.pick(Vec3::new(0.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert_eq!(hit.body, 0, "hit the only body");
+        assert!((hit.local - Vec3::new(0.0, 0.0, -0.5)).length() < 1e-6, "local = {:?}", hit.local);
+        assert!((hit.normal - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6, "normal = {:?}", hit.normal);
+    }
+
+    /// t23: a ray flying away from the cube misses every body.
+    #[test]
+    fn t23_solver_pick_misses_returns_none() {
+        let cube = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let solver = Solver::new(vec![cube], vec![]);
+
+        // The ray (10, 10, 10) -> (1, 1, 1) moves away from the cube.
+        assert!(solver.pick(Vec3::new(10.0, 10.0, 10.0), Vec3::new(1.0, 1.0, 1.0)).is_none());
+    }
+
+    /// t23: a rotated cube — the ray hits the face whose local-space normal is
+    /// transformed by the body orientation. A (2, 1, 1) box rotated 90° about
+    /// Y has its local +Z face on the world +X side, so a ray from (10, 0, 0)
+    /// toward -X hits it: local hit point (0, 0, 0.5), normal (0, 0, 1).
+    #[test]
+    fn t23_solver_pick_rotated_cube() {
+        let mut cube = RigidBody::new(
+            Vec3::new(2.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        cube.orientation = Quat::from_rotation_y(std::f32::consts::PI / 2.0);
+        let solver = Solver::new(vec![cube], vec![]);
+
+        let hit = solver.pick(Vec3::new(10.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)).unwrap();
+        assert_eq!(hit.body, 0, "hit the only body");
+        assert!((hit.local - Vec3::new(0.0, 0.0, 0.5)).length() < 1e-6, "local = {:?}", hit.local);
+        assert!((hit.normal - Vec3::new(0.0, 0.0, 1.0)).length() < 1e-6, "normal = {:?}", hit.normal);
+    }
+
+    /// t23: a ray starting inside the cube — C++ semantics return the ray
+    /// origin (t = 0) as the hit point, with the exit face's normal.
+    #[test]
+    fn t23_solver_pick_ray_origin_inside_cube() {
+        let cube = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let solver = Solver::new(vec![cube], vec![]);
+
+        let hit = solver.pick(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)).unwrap();
+        assert_eq!(hit.body, 0, "hit the only body");
+        assert!((hit.local - Vec3::ZERO).length() < 1e-9, "local = {:?}", hit.local);
+        assert!((hit.normal - Vec3::X).length() < 1e-6, "normal = {:?}", hit.normal);
+    }
+
+    /// t23: static bodies (mass 0) are skipped — a ray through only the static
+    /// ground returns None, and a ray through both the ground and a dynamic
+    /// cube reports only the cube.
+    #[test]
+    fn t23_solver_pick_skips_static_bodies() {
+        let mut ground = RigidBody::new(
+            Vec3::new(10.0, 10.0, 10.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        ground.mass = 0.0;
+        let cube = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::new(5.0, 0.0, 5.0),
+            Vec3::ZERO,
+        );
+        let solver = Solver::new(vec![ground, cube], vec![]);
+
+        // The ray (0, 0, -10) -> (0, 0, 1) passes through the ground only
+        // (it misses the cube at x = 5), and the ground is static: no hit.
+        assert!(solver.pick(Vec3::new(0.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 1.0)).is_none());
+
+        // The ray (5, 0, -10) -> (0, 0, 1) passes through both bodies; only
+        // the dynamic cube is reported.
+        let hit = solver.pick(Vec3::new(5.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert_eq!(hit.body, 1, "the dynamic cube, not the static ground");
+        assert!((hit.local - Vec3::new(0.0, 0.0, -0.5)).length() < 1e-6, "local = {:?}", hit.local);
+        assert!((hit.normal - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6, "normal = {:?}", hit.normal);
+    }
+
+    /// t23: with two cubes on the ray, the closer one is picked.
+    #[test]
+    fn t23_solver_pick_closest_body_wins() {
+        let cube_a = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let cube_b = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::new(0.0, 0.0, 2.0),
+            Vec3::ZERO,
+        );
+        let solver = Solver::new(vec![cube_a, cube_b], vec![]);
+
+        // The ray (0, 0, -10) -> (0, 0, 1) passes through both cubes; body 0
+        // (entry at t = 9.5) beats body 1 (entry at t = 11.5).
+        let hit = solver.pick(Vec3::new(0.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert_eq!(hit.body, 0, "the closer cube wins");
+        assert!((hit.local - Vec3::new(0.0, 0.0, -0.5)).length() < 1e-6, "local = {:?}", hit.local);
+        assert!((hit.normal - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6, "normal = {:?}", hit.normal);
+    }
+
+    /// t23: a ray parallel to the X and Y axes — those axes only require the
+    /// origin to lie inside the slab; the hit is on the z = -0.5 face. An
+    /// origin outside the X slab misses even though the ray direction is the
+    /// same.
+    #[test]
+    fn t23_solver_pick_parallel_axis_ray() {
+        let cube = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let solver = Solver::new(vec![cube], vec![]);
+
+        let hit = solver.pick(Vec3::new(0.1, 0.1, -10.0), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert!((hit.local - Vec3::new(0.1, 0.1, -0.5)).length() < 1e-6, "local = {:?}", hit.local);
+        assert!((hit.normal - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6, "normal = {:?}", hit.normal);
+
+        assert!(solver
+            .pick(Vec3::new(1.0, 0.1, -10.0), Vec3::new(0.0, 0.0, 1.0))
+            .is_none());
     }
 }

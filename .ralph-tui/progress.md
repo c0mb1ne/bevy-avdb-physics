@@ -19,6 +19,7 @@ after each iteration and it's included in prompts for context.
 - **Stack stability assertions** — for a settled block stack: (1) vertical order preserved (`y[i] > y[i−1]` — no pass-through); (2) bounded penetration = adjacent gap > 0.9 for unit cubes (penetration < 0.1, consistent with the 0.01 COLLISION_MARGIN dead zone where the contact force only acts past the margin); (3) bottom block above the ground top face minus the penetration tolerance; (4) no sideways drift (`|x|`, `|z| < 0.1`); (5) top block bounded both above (no fly-away) and below (no collapse). All verified empirically before asserting — the measured equilibrium gap is ~0.988, i.e. right at the margin.
 - **Friction-slide verification (`avbd-solver/src/solver.rs`)** — a block sliding on a ground under Coulomb friction decelerates at μ·g and stops at d = v0²/(2·μ·g) (paper Fig. 11). The solver's effective friction is `sqrt(mu_a * mu_b)`, so set both bodies' friction to μ to make the effective coefficient exactly μ. Measured (unit cube, v0 = 5, g = 10): stopping distances match the analytic value to within 0.3%–2.9% for μ ≤ 0.8, but at μ = 1.0 the friction torque at the contact face tips the block (it lifts off the ground and lands short — 20% off), so model-consistency checks must restrict to the flat-slide regime (μ ≤ 0.8) and use a ~5% relative tolerance. The resting block sits at y = 1.0 − 0.01 (penetration exactly at COLLISION_MARGIN), with final velocity ~1e-5.
 - **Chain-mail lattice scene (`avbd-solver/src/solver.rs`)** — the C++ reference has *no* chain-mail scene (its `scenes.h` only has Empty, Ground, Friction, Pyramid, Rope, Heavy Rope, Spring, Spring Ratio, Stack, Stack Ratio, Soft Body, Bridge, Breakable), so design the scene from the acceptance criteria. A 5×5 grid of unit cubes (density 1, friction 0.5) at 1.1 spacing (0.1 gaps) on y = 1.0 over a fixed ground; the "ball" is a 1.2 cube (no sphere body exists — `RigidBody` is box-only) dropped from rest at (0.55, 4.0, 0.55), which straddles the four central boxes symmetrically (0.55 overlap per box) — a good multi-contact stress test. Measured equilibrium: ball rest centre (0.550, 2.080, 0.550) ≈ lattice top (1.5) + half-height (0.6) − COLLISION_MARGIN (0.01) = 2.09; all 25 boxes stay within ~1e-4 of their lattice positions with orientation ~identity; final ball velocity ~1e-5. Use band assertions (~0.05), not tight tolerances.
+- **OBB raycast via local-space slab test (`Solver::pick`, `avbd-solver/src/solver.rs`)** — port of C++ `Solver::pick`: transform the ray into body local space with `rotate(orientation.conjugate(), origin - position)` and `rotate(orientation.conjugate(), dir)`, then the standard slab test (`t0`/`t1` per axis, `tEnter = max(tEnter, t0)`, `tExit = min(tExit, t1)`, miss if `tEnter > tExit`); axes with `|d[i]| < 1e-6` are only origin-in-slab checks. Gotchas: (1) `tEnter` starts at 0 and is only ever raised, so `tHit = tEnter >= 0 ? tEnter : tExit` is *always* `tEnter` — a ray starting **inside** the OBB returns `tHit = 0` and hit point = ray origin (not the exit face); (2) the C++ writes the hit point into the body-**local** `local` parameter (world = `position + orientation * local`); (3) parallel axes never set `tEnter`/`tExit`, so the struck-face normal must fall back to the exit-face axis when no axis set `tEnter` (ray started inside/on the box); (4) static bodies (`mass <= 0`) are skipped, matching C++.
 
 ---
 
@@ -206,4 +207,26 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 122 solver + 6 bevy = 128 passing, 0 failed (baseline was 121 + 6 = 127; the 1 new test passes).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-012
+
+### What was implemented
+- `Solver::pick` (OBB raycast) in `avbd-solver/src/solver.rs`, a faithful port of C++ `Solver::pick` (`/tmp/opencode/solver.cpp`): for every body with `mass > 0`, the ray is transformed into body-local space (`rotate(orientation.conjugate(), origin - position)` / `rotate(orientation.conjugate(), dir)`) and the standard OBB slab test runs (per-axis near/far distances, `tEnter = max`, `tExit = min`, miss if `tEnter > tExit`; axes with `|d[i]| < 1e-6` only check the origin is inside the slab). The body with the smallest `tHit` wins; returns `Option<PickHit>` (`body` index, `local` hit point, `normal` of the struck face — both in the body's local frame).
+- `PickHit` struct + `pick_face_normal`/`axis_unit` helpers: the hit normal is the outward normal of the entry face when the ray arrives from outside (`-sign(d[i])` along that axis), falling back to the exit face (`+sign(d[i])`) when the ray starts inside/on the box (no axis sets `tEnter`).
+- Added 7 unit tests (`t23_solver_pick_*`): unit-cube front face (exact hit point + normal), miss → `None`, rotated (2,1,1) cube 90° about Y (verifies the local-frame transform + normal), ray origin inside the cube (C++ t=0 semantics), static-body skip (ray through only the static ground → `None`; ray through ground + dynamic cube → cube), closest-body-wins (two cubes on the ray), and parallel-axis rays (in-slab origin → hit; out-of-slab origin → miss).
+
+### Files changed
+- `avbd-solver/src/solver.rs` — `PickHit` struct, `Solver::pick`, `pick_face_normal`, `axis_unit`, +7 `t23_solver_pick_*` tests; added `rotate` to the `crate::maths` import.
+- `.ralph-tui/progress.md` — this section + one new codebase pattern.
+
+### Learnings:
+- **`tHit = tEnter >= 0 ? tEnter : tExit` is always `tEnter`** — `tEnter` is initialised to 0 and only ever raised, so the `tExit` branch (and the `tHit < 0` skip) is dead code in the C++ reference. Consequence: a ray originating *inside* an OBB reports `tHit = 0` with hit point = ray origin, not the exit face. The port keeps the dead branch for faithfulness, but tests must assert the origin, not the face.
+- **Parallel axes never set `tEnter`/`tExit`** — they are `continue`d after the in-slab check, so a ray starting inside/on the box has `tEnter_axis == None` and the struck-face normal must be derived from `t_exit_axis` instead. This ambiguity is what the `pick_face_normal` fallback handles.
+- **The C++ `local` out-parameter is body-local**, not world — the app must convert with `position + orientation * local` to get the world hit point (and `orientation * normal` for the world normal) for mouse-drag interaction.
+- **Test prefix `t23`** — t10–t22 were taken (t20 SAT in collision.rs, t21 friction, t22 chain mail); the pick tests are `t23_solver_pick_*` in solver.rs's test module.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 129 solver + 6 bevy = 135 passing, 0 failed (baseline was 122 + 6 = 128; the 7 new tests all pass).
 - No git commits made (engine commits automatically).
