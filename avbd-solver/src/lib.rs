@@ -16,3 +16,4 @@ pub mod maths;
 pub mod body;
 pub mod force;
 pub mod forces;
+pub mod solver;

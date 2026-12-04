@@ -1,0 +1,488 @@
+//! `Solver` — the AVBD solver that steps all bodies forward in time.
+//!
+//! Ported from the C++ `Solver` struct in `solver.cpp` / `solver.h`
+//! (savant117/avbd-demo3d, MIT — Copyright (c) 2026 Chris Giles).
+//!
+//! The solver owns all bodies (`Vec<RigidBody>`) and all forces
+//! (`Vec<Box<dyn Force>>`) and implements one timestep (`step`) that mirrors
+//! the C++ reference:
+//!
+//! ```text
+//! 1. Collision detection (broad phase)    [not yet ported — no Manifold force]
+//! 2. Initialize + warmstart forces        (remove forces that report inactive)
+//! 3. Initialize + warmstart bodies        (inertial position, adaptive warmstart)
+//! 4. N-iteration sequential Gauss-Seidel primal loop (6x6 LDL^T solve per body)
+//!    + dual update per force
+//! 5. BDF1 velocity update
+//! ```
+//!
+//! **Gravity convention:** the C++ reference applies its scalar `gravity`
+//! along the Z axis (`float3{0, 0, gravity}`) because the demo is Z-up. This
+//! port targets Bevy, which is Y-up, so the same scalar `gravity` is applied
+//! along the **Y** axis (`Vec3::new(0, gravity, 0)`). With `gravity = -10` a
+//! body accelerates 10 units/s^2 downward. The algorithm itself is unchanged.
+//!
+//! **Inertial position:** the C++ reference computes
+//! `inertialLin = positionLin + velocityLin * dt + gravity * dt^2` — note there
+//! is **no `0.5` factor** (the gravity term is `gravity * dt^2`, not
+//! `0.5 * gravity * dt^2`). This port keeps that exactly, since the C++
+//! reference is the source of truth for the algorithm details.
+
+use crate::body::RigidBody;
+use crate::force::{Force, SolverParams};
+use crate::maths::{self, Mat3, Quat, Vec3};
+
+/// The AVBD solver: owns the bodies, the forces, and the step logic.
+///
+/// Mirrors the C++ `Solver` struct. `dt`, `gravity` and `iterations` are the
+/// global simulation parameters; [`SolverParams`] holds the per-force
+/// stabilization/penalty parameters (`alpha`, `gamma`, `beta_lin`, `beta_ang`).
+pub struct Solver {
+    /// All rigid bodies in the simulation.
+    pub bodies: Vec<RigidBody>,
+    /// All forces acting in the simulation (polymorphic).
+    pub forces: Vec<Box<dyn Force>>,
+    /// Timestep, in seconds.
+    pub dt: f32,
+    /// Gravity scalar (applied along Y in this port; C++ applies along Z).
+    pub gravity: f32,
+    /// Number of primal-dual iterations per step.
+    pub iterations: usize,
+    /// Per-force stabilization/penalty parameters.
+    pub params: SolverParams,
+}
+
+impl Solver {
+    /// Create a solver with the given bodies and forces, using the C++
+    /// reference default parameters (`Solver::defaultParams`).
+    pub fn new(bodies: Vec<RigidBody>, forces: Vec<Box<dyn Force>>) -> Self {
+        Self {
+            bodies,
+            forces,
+            dt: 1.0 / 60.0,
+            gravity: -10.0,
+            iterations: 10,
+            params: SolverParams {
+                alpha: 0.99,
+                gamma: 0.999,
+                beta_lin: 10000.0,
+                beta_ang: 100.0,
+            },
+        }
+    }
+
+    /// Advance the simulation by one timestep — C++ `Solver::step()`.
+    pub fn step(&mut self) {
+        // 1. Broadphase collision detection.
+        //    TODO: not yet ported — there is no `Manifold` force yet. The C++
+        //    reference creates a `Manifold` for every pair of overlapping
+        //    bounding spheres here (naive O(n^2)).
+        //
+        // 2. Initialize forces, dropping any that report inactive.
+        //    (drain gives ownership of each Box so `initialize(&mut self, ..)`
+        //    can be called; `Vec::retain` only hands out shared references)
+        let mut active_forces = Vec::with_capacity(self.forces.len());
+        for mut force in self.forces.drain(..) {
+            if force.initialize(&self.params, &self.bodies) {
+                active_forces.push(force);
+            }
+        }
+        self.forces = active_forces;
+
+        // 3. Initialize and warmstart the bodies (inertial position + warmstart).
+        //    Copy dt/gravity out so we don't hold a borrow of self across the loop.
+        let dt = self.dt;
+        let gravity = self.gravity;
+        for body in self.bodies.iter_mut() {
+            compute_inertial_position(body, dt, gravity);
+            adaptive_warmstart(body, dt, gravity);
+        }
+
+        // 4. Main solver loop: N iterations of (primal update, dual update).
+        for _ in 0..self.iterations {
+            self.primal_iteration();
+            self.dual_iteration();
+        }
+
+        // 5. Compute velocities (BDF1) after the final iteration.
+        for body in self.bodies.iter_mut() {
+            bdf1_velocity(body, self.dt);
+        }
+    }
+
+    /// One pass of the sequential Gauss-Seidel primal update — C++ primal loop
+    /// body. For each dynamic body, build the 6x6 Hessian/right-hand-side, stamp
+    /// every force, solve with LDL^T, and apply the update.
+    fn primal_iteration(&mut self) {
+        let dt2 = self.dt * self.dt;
+        for body_idx in 0..self.bodies.len() {
+            // Skip static / kinematic bodies.
+            let mass = self.bodies[body_idx].mass;
+            if mass <= 0.0 {
+                continue;
+            }
+            // Read the body's current state into locals (all Copy types) so we
+            // can borrow self.bodies mutably for the write-back later.
+            let position = self.bodies[body_idx].position;
+            let inertial_lin = self.bodies[body_idx].inertial_lin;
+            let orientation = self.bodies[body_idx].orientation;
+            let inertial_ang = self.bodies[body_idx].inertial_ang;
+            let moment = self.bodies[body_idx].moment;
+
+            // Initialize the left and right hand sides of the linear system (Eqs. 5, 6).
+            let mlin = Mat3::from_diagonal(Vec3::new(mass, mass, mass));
+            let mang = Mat3::from_diagonal(Vec3::new(moment.x, moment.y, moment.z));
+            let mut lhs_lin = mlin / dt2;
+            let mut lhs_ang = mang / dt2;
+            let mut lhs_cross = Mat3::ZERO;
+            let mut rhs_lin = mlin / dt2 * (position - inertial_lin);
+            let mut rhs_ang = mang / dt2 * orientation_sub(orientation, inertial_ang);
+
+            // Stamp every force into the body's linear system. The force reads
+            // self.bodies immutably and is borrowed mutably from self.forces.
+            for force in self.forces.iter_mut() {
+                force.update_primal(
+                    &self.bodies,
+                    body_idx,
+                    &self.params,
+                    &mut lhs_lin,
+                    &mut lhs_ang,
+                    &mut lhs_cross,
+                    &mut rhs_lin,
+                    &mut rhs_ang,
+                );
+            }
+
+            // Solve the SPD linear system using LDL and apply the update (Eq. 4).
+            let (dx_lin, dx_ang) = maths::solve(lhs_lin, lhs_ang, lhs_cross, -rhs_lin, -rhs_ang);
+            let body = &mut self.bodies[body_idx];
+            body.position = position + dx_lin;
+            body.orientation = quat_add_vec3(body.orientation, dx_ang);
+        }
+    }
+
+    /// One pass of the dual update — C++ dual loop body.
+    fn dual_iteration(&mut self) {
+        for force in self.forces.iter_mut() {
+            force.update_dual(&self.params, &self.bodies);
+        }
+    }
+}
+
+/// Gravity as a world-space vector. Bevy is Y-up, so the scalar `gravity` is
+/// applied along the Y axis (the C++ reference applies it along Z, which is up
+/// in that demo).
+#[inline]
+fn gravity_vec(gravity: f32) -> Vec3 {
+    Vec3::new(0.0, gravity, 0.0)
+}
+
+/// C++ `quat + float3`: `normalize(a + quat{b.x, b.y, b.z, 0} * a * 0.5)`.
+/// Applies a small angular displacement `b` (in radians) to orientation `a`.
+#[inline]
+fn quat_add_vec3(a: Quat, b: Vec3) -> Quat {
+    let q = Quat::from_xyzw(b.x, b.y, b.z, 0.0);
+    (a + q * a * 0.5).normalize()
+}
+
+/// C++ `quat - quat`: `(a * inverse(b)).vec() * 2.0`.
+/// The angular displacement (in radians) from orientation `b` to `a`.
+#[inline]
+fn orientation_sub(a: Quat, b: Quat) -> Vec3 {
+    (a * b.inverse()).xyz() * 2.0
+}
+
+/// Compute the inertial position (Eq 2): `position + velocity*dt + gravity*dt^2`.
+///
+/// Note: the C++ reference has **no `0.5`** on the gravity term.
+fn compute_inertial_position(body: &mut RigidBody, dt: f32, gravity: f32) {
+    body.inertial_lin = body.position + body.velocity * dt;
+    if body.mass > 0.0 {
+        body.inertial_lin += gravity_vec(gravity) * (dt * dt);
+    }
+    body.inertial_ang = quat_add_vec3(body.orientation, body.angular_velocity * dt);
+}
+
+/// Adaptive warmstart (from the original VBD paper): estimate the acceleration,
+/// clamp the gravity-aligned component, and advance the initial guess. Also
+/// saves the pre-warmstart position as the "initial" reference used by BDF1.
+fn adaptive_warmstart(body: &mut RigidBody, dt: f32, gravity: f32) {
+    let accel = (body.velocity - body.prev_velocity_lin) / dt;
+    let accel_ext = accel.y * gravity.signum();
+    let accel_weight = (accel_ext / gravity.abs()).clamp(0.0, 1.0);
+    let accel_weight = if accel_weight.is_finite() { accel_weight } else { 0.0 };
+
+    body.initial_lin = body.position;
+    body.initial_ang = body.orientation;
+    if body.mass > 0.0 {
+        body.position = body.position + body.velocity * dt + gravity_vec(gravity) * (accel_weight * dt * dt);
+        body.orientation = quat_add_vec3(body.orientation, body.angular_velocity * dt);
+    }
+}
+
+/// BDF1 velocity update: `v = (x - x^-)/dt`, taken after the final iteration.
+fn bdf1_velocity(body: &mut RigidBody, dt: f32) {
+    body.prev_velocity_lin = body.velocity;
+    if body.mass > 0.0 {
+        body.velocity = (body.position - body.initial_lin) / dt;
+        body.angular_velocity = orientation_sub(body.orientation, body.initial_ang) / dt;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::RigidBody;
+    use crate::force::Force;
+    use crate::maths::{Quat, Vec3};
+    use crate::forces::spring::Spring;
+
+    /// A force that reports itself as permanently inactive (or active), used to
+    /// verify that the solver removes forces whose `initialize` returns false.
+    struct MockActiveFlag {
+        active: bool,
+    }
+
+    impl Force for MockActiveFlag {
+        fn initialize(&mut self, _params: &SolverParams, _bodies: &[RigidBody]) -> bool {
+            self.active
+        }
+        fn update_primal(
+            &self,
+            _bodies: &[RigidBody],
+            _body_idx: usize,
+            _params: &SolverParams,
+            _lhs_lin: &mut Mat3,
+            _lhs_ang: &mut Mat3,
+            _lhs_cross: &mut Mat3,
+            _rhs_lin: &mut Vec3,
+            _rhs_ang: &mut Vec3,
+        ) {
+        }
+        fn update_dual(&mut self, _params: &SolverParams, _bodies: &[RigidBody]) {
+        }
+    }
+
+    #[test]
+    fn t14_solver_new_uses_cpp_default_params() {
+        // `Solver::new` must mirror `Solver::defaultParams` from solver.cpp.
+        let mut solver = Solver::new(vec![], vec![]);
+        assert!((solver.dt - 1.0 / 60.0).abs() < 1e-9, "dt = {}", solver.dt);
+        assert!((solver.gravity - -10.0).abs() < 1e-9, "gravity = {}", solver.gravity);
+        assert_eq!(solver.iterations, 10, "iterations = {}", solver.iterations);
+        assert!((solver.params.alpha - 0.99).abs() < 1e-9, "alpha = {}", solver.params.alpha);
+        assert!((solver.params.gamma - 0.999).abs() < 1e-9, "gamma = {}", solver.params.gamma);
+        assert!((solver.params.beta_lin - 10000.0).abs() < 1e-9, "beta_lin = {}", solver.params.beta_lin);
+        assert!((solver.params.beta_ang - 100.0).abs() < 1e-9, "beta_ang = {}", solver.params.beta_ang);
+    }
+
+    #[test]
+    fn t14_solver_inertial_position_formula() {
+        // inertialLin = position + velocity*dt + gravity*dt^2 (no 0.5 factor,
+        // gravity along Y — see module docs for the C++/Bevy convention notes).
+        let p0 = Vec3::new(1.0, 2.0, 3.0);
+        let v0 = Vec3::new(1.0, 2.0, 3.0);
+        let body = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            p0,
+            v0,
+        );
+        let mut solver = Solver::new(vec![body], vec![]);
+        let dt = solver.dt;
+        solver.step();
+
+        // The inertial position is set at the start of the step and never
+        // touched again by the primal loop or the BDF1 update.
+        let expected = p0 + v0 * dt + Vec3::new(0.0, solver.gravity, 0.0) * dt * dt;
+        assert!((solver.bodies[0].inertial_lin - expected).length() < 1e-6,
+            "inertial_lin = {:?} expected {:?}", solver.bodies[0].inertial_lin, expected);
+
+        // Explicit check: with gravity = -10 and dt = 1/60 the y component is
+        // p0.y + v0.y * dt + gravity * dt^2 (NOT gravity * 0.5 * dt^2). The 0.5
+        // factor would shift the result by 5*dt^2 ≈ 0.00139, well above tolerance.
+        let body = &solver.bodies[0];
+        let expected_y = p0.y + v0.y * dt + solver.gravity * dt * dt;
+        assert!((body.inertial_lin.y - expected_y).abs() < 1e-6,
+            "inertial_lin.y = {} expected {}", body.inertial_lin.y, expected_y);
+
+        // Zero angular velocity -> inertial orientation equals current orientation.
+        assert!((solver.bodies[0].inertial_ang - Quat::IDENTITY).length() < 1e-6,
+            "inertial_ang = {:?}", solver.bodies[0].inertial_ang);
+    }
+
+    #[test]
+    fn t14_solver_adaptive_warmstart_clamps_weight() {
+        // accel = (velocity - prev_velocity_lin) / dt; with prev = 0 and
+        // velocity = (0, -10, 0) the y-acceleration is -600, so
+        // accelWeight = |accel_y|/|gravity| = 60 -> clamped to 1.0. The
+        // position advances by velocity*dt + gravity*dt^2 (full weight).
+        let body = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, -10.0, 0.0),
+        );
+        let mut solver = Solver::new(vec![body], vec![]);
+        let dt = solver.dt;
+        solver.step();
+
+        // initial_lin is the pre-warmstart position (0,0,0).
+        assert!(solver.bodies[0].initial_lin.abs_diff_eq(Vec3::ZERO, 1e-9),
+            "initial_lin = {:?}", solver.bodies[0].initial_lin);
+        // After the full step (no forces) position lands on the inertial
+        // position: p0 + v0*dt + gravity*dt^2.
+        let expected = Vec3::ZERO + Vec3::new(0.0, -10.0, 0.0) * dt + Vec3::new(0.0, solver.gravity, 0.0) * dt * dt;
+        assert!((solver.bodies[0].position - expected).length() < 1e-6,
+            "position = {:?} expected {:?}", solver.bodies[0].position, expected);
+    }
+
+    #[test]
+    fn t14_solver_adaptive_warmstart_partial_weight() {
+        // velocity = (0, -0.1, 0), prev = 0 -> accel_y = -6. accelWeight =
+        // 6/10 = 0.6 (below the clamp). Position advances by
+        // velocity*dt + gravity*(0.6*dt^2).
+        let body = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, -0.1, 0.0),
+        );
+        let mut solver = Solver::new(vec![body], vec![]);
+        let dt = solver.dt;
+        solver.step();
+
+        // After the full step (no forces) the position is the inertial position:
+        // p0 + v0*dt + gravity*dt^2 (the primal loop drives it there).
+        let expected = Vec3::ZERO + Vec3::new(0.0, -0.1, 0.0) * dt + Vec3::new(0.0, solver.gravity, 0.0) * dt * dt;
+        assert!((solver.bodies[0].position - expected).length() < 1e-6,
+            "position = {:?} expected {:?}", solver.bodies[0].position, expected);
+
+        // And the BDF1 velocity is (position - initial_lin)/dt = v0 + gravity*dt.
+        let expected_v = Vec3::new(0.0, -0.1, 0.0) + Vec3::new(0.0, solver.gravity, 0.0) * dt;
+        assert!((solver.bodies[0].velocity - expected_v).length() < 1e-6,
+            "velocity = {:?} expected {:?}", solver.bodies[0].velocity, expected_v);
+    }
+
+    #[test]
+    fn t14_solver_bdf1_velocity_free_fall() {
+        // No forces: one step must reproduce semi-implicit Euler exactly —
+        // position = p0 + v0*dt + g*dt^2, velocity = v0 + g*dt, and
+        // angular velocity stays zero.
+        let p0 = Vec3::new(0.0, 0.0, 0.0);
+        let v0 = Vec3::new(1.0, 2.0, 3.0);
+        let body = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            p0,
+            v0,
+        );
+        let mut solver = Solver::new(vec![body], vec![]);
+        let dt = solver.dt;
+        solver.step();
+
+        let body = &solver.bodies[0];
+        let expected_pos = p0 + v0 * dt + Vec3::new(0.0, solver.gravity, 0.0) * dt * dt;
+        assert!((body.position - expected_pos).length() < 1e-6,
+            "position = {:?} expected {:?}", body.position, expected_pos);
+        let expected_vel = v0 + Vec3::new(0.0, solver.gravity, 0.0) * dt;
+        assert!((body.velocity - expected_vel).length() < 1e-6,
+            "velocity = {:?} expected {:?}", body.velocity, expected_vel);
+        assert!(body.angular_velocity.abs_diff_eq(Vec3::ZERO, 1e-6),
+            "angular_velocity = {:?}", body.angular_velocity);
+        // prev_velocity_lin is the pre-step velocity (BDF1 saves it first).
+        assert!((body.prev_velocity_lin - v0).length() < 1e-6,
+            "prev_velocity_lin = {:?}", body.prev_velocity_lin);
+    }
+
+    #[test]
+    fn t14_solver_step_static_body_unchanged() {
+        // A massless body (mass = 0) is skipped by warmstart, the primal loop
+        // and BDF1: its state must be left completely untouched.
+        let body = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            0.0,
+            0.5,
+            Vec3::new(5.0, 5.0, 5.0),
+            Vec3::new(1.0, 2.0, 3.0),
+        );
+        assert!(body.mass <= 0.0, "mass = {}", body.mass);
+        let mut solver = Solver::new(vec![body], vec![]);
+        solver.step();
+
+        let body = &solver.bodies[0];
+        assert!((body.position - Vec3::new(5.0, 5.0, 5.0)).length() < 1e-9,
+            "position = {:?}", body.position);
+        assert!((body.orientation - Quat::IDENTITY).length() < 1e-9,
+            "orientation = {:?}", body.orientation);
+        assert!((body.velocity - Vec3::new(1.0, 2.0, 3.0)).length() < 1e-9,
+            "velocity = {:?}", body.velocity);
+        assert!(body.angular_velocity.abs_diff_eq(Vec3::ZERO, 1e-9),
+            "angular_velocity = {:?}", body.angular_velocity);
+    }
+
+    #[test]
+    fn t14_solver_step_removes_inactive_forces() {
+        // Forces whose `initialize` returns false are dropped from the solver
+        // (C++ uses the same mechanism: `delete` on forces that report false).
+        let body = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let mut solver = Solver::new(vec![body], vec![
+            Box::new(MockActiveFlag { active: false }),
+            Box::new(MockActiveFlag { active: true }),
+        ]);
+        solver.step();
+        assert_eq!(solver.forces.len(), 1, "one inactive force should be removed");
+    }
+
+    #[test]
+    fn t14_solver_step_spring_converges_to_rest_length() {
+        // Two unit boxes, 3 apart, connected by a spring of rest length 2 and
+        // stiffness 100. The implicit solve should relax the distance to the
+        // rest length; gravity moves both bodies equally so the separation is
+        // preserved.
+        let body_a = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::ZERO,
+        );
+        let body_b = RigidBody::new(
+            Vec3::new(1.0, 1.0, 1.0),
+            1.0,
+            0.5,
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::ZERO,
+        );
+        let bodies = vec![body_a, body_b];
+        let spring = Spring::new(&bodies, 0, 1, Vec3::ZERO, Vec3::ZERO, 100.0, 2.0);
+        let mut solver = Solver::new(bodies, vec![Box::new(spring)]);
+
+        solver.step();
+        // The spring must pull the bodies together (distance strictly less
+        // than the initial 3.0 after one step).
+        let d_after_one = (solver.bodies[1].position - solver.bodies[0].position).length();
+        assert!(d_after_one < 3.0, "distance did not decrease");
+
+        // The undamped mass-spring settles to rest length via the implicit
+        // solve's numerical damping: measured convergence is ~2.0003 by step
+        // 300 and 2.000001 by step 600. Run enough steps to be comfortably in
+        // the converged regime.
+        for _ in 1..600 {
+            solver.step();
+        }
+
+        let d = (solver.bodies[1].position - solver.bodies[0].position).length();
+        assert!((d - 2.0).abs() < 1e-2, "distance = {} expected 2", d);
+    }
+}

@@ -65,6 +65,25 @@
   don't converge to rest length; they test the solver, not the force. Unit tests suffice here.
   cargo build + cargo test green (53 solver + 3 bevy); app ran 20s without crash (exit 124,
   RTX 3080 Vulkan). Next: Solver struct + step loop.
+- t14 done: `Solver` struct + `step()` in avbd-solver/src/solver.rs (ported from solver.cpp):
+  force init (removes inactive), inertial position, adaptive warmstart, N-iteration sequential
+  Gauss-Seidel primal loop (6x6 LDL^T solve, `H dx = -rhs`), BDF1 velocity.
+  8 t14_ tests: C++ default params, inertial position formula, warmstart weight clamp/partial,
+  BDF1 free-fall, static body unchanged, inactive-force removal, spring convergence to rest length.
+  Decisions:
+  - Inertial position `position + velocity*dt + gravity*dt^2` — no 0.5, exactly as C++ (the task
+    description says 0.5*g*dt^2; C++ is the declared source of truth, discrepancy documented).
+  - Gravity along Y (Bevy Y-up); C++ uses Z-up. Warmstart: accelWeight = clamp(accel.y*sign(g)/|g|, 0, 1),
+    0 if non-finite; initial_lin/ang saved before the warmstarted update.
+  - Quat ops from maths.h: `quat + float3` = normalize(a + quat{b} * a * 0.5); `quat - quat` =
+    (a * inverse(b)).vec() * 2.0 (not glam component-wise Sub). BDF1 angular velocity uses the latter.
+  - Force removal via drain loop (Vec::retain only hands out shared refs; initialize needs &mut).
+  - Broadphase collision skipped with TODO (no Manifold force yet).
+  Failures: spring convergence test initially asserted d=2.0 after 60 steps, but the undamped
+  mass-spring settles slowly (implicit-solve numerical damping): measured d=2.0486 @60, 2.0003 @300,
+  2.000001 @600 → test now uses 600 steps, tol 1e-2. Also: my inertial-position y-check omitted p0.y.
+  cargo build + cargo test green (61 solver + 3 bevy); app ran 20s without crash (exit 124).
+  Next: joint forces (ball-socket), t15.
 
 ## Gotchas
 - Rust: `//!` inner doc comments must precede any item incl. `pub mod` (E0753).
