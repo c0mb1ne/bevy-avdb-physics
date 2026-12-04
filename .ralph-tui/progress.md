@@ -8,6 +8,10 @@ after each iteration and it's included in prompts for context.
 *Add reusable patterns discovered during development here.*
 
 - **OBB-OBB SAT collision (`avbd-solver/src/collision.rs`)** — faithful port of the C++ reference (`savant117/avbd-demo3d/source/collide.cpp`), verified against a standalone C++ harness. Key invariants: (1) best axis = max separation `distance - (r_a + r_b)` (the minimum-penetration axis); (2) face-vs-edge selection is `0.95 * edgeSep > faceSep + 0.01` — deep penetration (e.g. 0.5) yields a single *edge* contact, shallow (0.1) yields 4 *face* contacts; (3) feature keys: face = `(AXIS_FACE_A|B << 24)|(refAxis << 16)|(incAxis << 8)|i`, edge = `(AXIS_EDGE << 24)|(axisA << 8)|axisB` (AXIS_FACE_A=0, AXIS_FACE_B=1, AXIS_EDGE=2); (4) `r_a`/`r_b` are in each body's **local** frame, basis row 0 = normal B→A. When porting, assert expected values against the C++ harness — the SAT classification can differ from visual geometry (a corner-into-face config can produce an edge key).
+- **Row-major → column-major matrix conversion (`avbd-solver/src/forces/manifold.rs`)** — C++ `float3x3` is row-major but glam `Mat3` is column-major. To make `M * v` match the reference, build matrices with `Mat3::from_rows(row0, row1, row2)` where each row is the C++ row (e.g. the angular Jacobian rows are `cross(rWorld, basis.row(i))`). A naive column-wise construction transposes the result and silently corrupts the Hessian stamp.
+- **Angular-delta helper (`orientation_sub`)** — C++ `quat - quat` is `(a * inverse(b)).vec() * 2.0`. Reuse the shared `orientation_sub(a, b) = (a * b.inverse()).xyz() * 2.0` helper (from `joint.rs`) in every force for the angular displacement from the start-of-step orientation; do not derive a new formula.
+- **Per-contact manifold state lives in the force, not the contact (`avbd-solver/src/forces/manifold.rs`)** — `Contact` (from `collide.rs`) holds only narrow-phase data (`feature_key`, `r_a`, `r_b`). The augmented-Lagrangian state (`c0`, `penalty`, `lambda`, `stick`) is computed during `initialize` and kept in the force's own `ManifoldContact`. Contacts are matched across frames by `feature_key`: carry over old state, but only refresh `r_a`/`r_b` when the contact was **not** sticking.
+- **Friction-cone + stick update (`avbd-solver/src/forces/manifold.rs`)** — clamp normal force `F[0] = min(F[0], 0)`; scale tangents to the cone `|t| ≤ μ·|n|` with `μ = sqrt(fA·fB)`. Critically, `stick` and the friction penalty ramp (`penalty[1..2]`) are updated **only inside** the `friction_scale ≤ bounds` block — while sliding they keep their previous values (port this exactly, don't hoist it out).
 
 ---
 
@@ -33,4 +37,25 @@ after each iteration and it's included in prompts for context.
 - `cargo build`: passes (avbd-solver + avbd-bevy).
 - `cargo test`: all green — 92 solver tests + 6 bevy tests, 0 failed. All 8 collision tests pass.
 - No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-007
+
+### What was implemented
+- `Manifold` (contact) force in `avbd-solver/src/forces/manifold.rs`, ported from the C++ `Manifold` (`savant117/avbd-demo3d/source/manifold.cpp`). Implements the `Force` trait with:
+  - `initialize` — computes friction `sqrt(fA·fB)`, runs the narrow-phase `collide`, merges old contacts into new ones by feature key (carrying over `c0`/`penalty`/`lambda`/`stick`; refreshing `r_a`/`r_b` only when not sticking), computes `C0 = basis*(xA−xB) + (COLLISION_MARGIN, 0, 0)`, warmstarts `lambda *= alpha*gamma` and ramps `penalty = clamp(penalty*gamma, PENALTY_MIN, PENALTY_MAX)`; returns `!contacts.is_empty()`.
+  - `update_primal` — per-contact Taylor approximation `C = C0*(1−alpha) + jALin*dqALin + jBLin*dqBLin + jAAng*dqAAng + jBAng*dqBAng`; force `F = K*C + lambda`; clamps normal (`F[0] = min(F[0], 0)`) and friction cone (`|t| ≤ μ·n`); stamps Hessian (`jLinT*K*jLin`, `jAngT*K*jAng`, `jAngT*K*jLin`) and RHS (`jLinT*F`, `jAngT*F`), selecting the Jacobian of the body being processed.
+  - `update_dual` — recomputes `C` and `F`, stores `lambda = F`, ramps `penalty[0]` when `F[0] < 0`, and ramps `penalty[1..2]` + sets `stick = |C[1..2]| < STICK_THRESH` only while within the friction cone (exactly matching the C++ branch structure).
+  - Contact merging by feature key and `COLLISION_MARGIN` (0.01) as specified.
+- Reused the `orientation_sub` angular-delta helper (matches C++ `quat - quat`) and the row-major→column-major `Mat3::from_rows` convention for the angular Jacobian.
+- Added 13 unit tests (`t16_manifold_*`) covering: fresh state, inactive-when-no-contact, contact storage + warmstart, feature-key merging, primal Hessian/force stamping, opposite signs per body, skipping unrelated bodies, normal+friction clamping, dual lambda/penalty ramping, friction-cone clamping (with/without normal), object safety, and a 200-step box-on-ground integration test (finite state, ground fixed, box supported).
+- Registered `pub mod manifold;` in `forces/mod.rs`.
+
+### Files changed
+- `avbd-solver/src/forces/manifold.rs` — **new** (the `Manifold` force + `ManifoldContact` + 13 tests).
+- `avbd-solver/src/forces/mod.rs` — added `pub mod manifold;`.
+
+### Learnings:
+- **The C++ reference is the source of truth for component layout.** My first `c0` assertion failed because I assumed the penetration lands in `c0.y`; in fact `C0.x` is the normal component (basis row 0) and the margin is added to `C0.x`. Always verify which axis holds the normal by tracing the basis rows, not by assuming world axes.
+- **`box` is a Rust reserved keyword** — cannot be used as a bare identifier in test code; use `cube` or `r#box`.
+- **The bevy test `t05_workspace_cargo_test_succeeds` shells out to `cargo test` at the workspace root**, so any solver test failure surfaces as a bevy test failure. The full `cargo test` (105 solver + 6 bevy) is the real gate.
 

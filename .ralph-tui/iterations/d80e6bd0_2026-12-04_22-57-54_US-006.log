@@ -1,0 +1,245 @@
+# Iteration 1 Log
+
+## Metadata
+
+- **Task ID**: US-006
+- **Task Title**: Port OBB-OBB SAT narrow phase
+- **Description**: As a developer, I want the OBB-OBB SAT narrow phase ported from `collide.cpp` (up to 8 contacts, face/edge axes, contact feature keys for persistence), so that I can detect contacts between oriented b...
+- **Status**: failed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T19:57:54.718Z
+- **Ended At**: 2026-12-04T20:26:25.503Z
+- **Duration**: 28m 30s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+I'll start by studying the project structure and the relevant files.
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics[0m
+[94m[glob][0m pattern: [96m**/collide.cpp[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver[0m
+[94m[read][0m [95m/home/combine/agent/physics/GOAL.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src[0m
+[94m[read][0m [95m/home/combine/agent/physics/NOTES.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+The `collision.rs` file already exists with a full implementation. Let me check the tasks directory and verify whether this matches the C++ reference, then run the build/tests.
+
+[94m[read][0m [95m/home/combine/agent/physics/tasks[0m
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mcollide[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && git log --oneline -5 && git status --short | head -30
+`collision.rs` exists as an untracked file — likely from a previous partial attempt. Let me check the beads issue and compare against the C++ reference from GitHub.
+
+[94m[shell][0m $ bd ready 2>/dev/null | head -20
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/collide.cpp[0m
+[94m[websearch][0m query: [93msavant117 avbd-demo3d collide.cpp github[0m
+[94m[shell][0m $ echo "exit: $?"
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/master/collide.cpp[0m
+[94m[webfetch][0m [96mhttps://github.com/savant117/avbd-demo3d[0m
+The source is in the `source/` directory. Let me fetch the C++ reference.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/collide.cpp[0m
+I now have the C++ reference. The existing `collision.rs` appears to be a faithful port. Let me verify the supporting code (`body.rs`, `maths.rs`) and run the build/tests to check the current state.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+The existing `collision.rs` looks like a complete port. Let me check the C++ `Manifold::Contact` struct for feature-key confirmation, then run the build and tests.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/manifold.h[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build 2>&1 | tail -20
+Build passes. Let me list the C++ source files to find the manifold header, and run the tests.
+
+[94m[webfetch][0m [96mhttps://github.com/savant117/avbd-demo3d/tree/main/source[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver 2>&1 | tail -30
+The implementation is a faithful port, but 3 existing tests fail with incorrect expectations. I need to determine the ground truth from the C++ reference. Let me check `solver.h` so I can compile the C++ reference standalone and verify the actual behavior.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/solver.h[0m
+Now I have the full picture. Let me fetch `maths.h` and build a standalone C++ harness to get ground-truth contact data from the reference implementation.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/maths.h[0m
+I'll create a standalone C++ harness containing the actual `collide.cpp` and `maths.h`, along with a minimal `solver.h` stub, to obtain the correct reference behavior.
+
+[94m[write][0m [95m/tmp/opencode/obbdemo/harness.h[0m "// Minimal stand-in for the C++ reference solver.h, containing only what
+// collide.cpp needs (Rigid + Manifold). NOT part of the Rust project.
+#pragma once
+#include "maths.h"
+
+struct Rigid
+{
+    floa... (904 chars)"
+[94m[write][0m [95m/tmp/opencode/obbdemo/main.cpp[0m "// Standalone harness to capture ground-truth output of the C++ reference
+// OBB-OBB SAT narrow phase (collide.cpp).
+#include "harness.h"
+#include <cstdio>
+
+static Rigid makeBox(float3 size, float3 po... (2361 chars)"
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && curl -sfL -o collide.cpp https://raw.githubusercontent.com/savant117/avb...
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && g++ -O2 -o harness main.cpp collide.cpp 2>&1 | head -30 && ./harness
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && cp harness.h solver.h && sed -i 's/#include "harness.h"/#include "solver...
+Ground truth obtained from the C++ reference. Key findings:
+- Stacked unit cubes → **1 edge contact** (key `33554434` = edge (0,2)), **not** 4 face contacts
+- Non-uniform boxes → **1 edge contact** (key `33554690` = edge (1,2))
+- Crossing boxes → **1 edge contact** (rA=(0.5,-0.5,0.5), rB=(0.5,0.5,0.5))
+
+The existing Rust implementation is a faithful port, and its 3 tests have **incorrect expected values** (written based on wrong assumptions). Since the C++ reference is declared to be the source of truth, I'll fix the tests to match the reference's behavior. Let me check `manifold.cpp` to verify how the results are being used, and then obtain additional ground truth configurations.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/manifold.cpp[0m
+The design has been confirmed: the feature key is used for cross-frame merging, and the basis is the normal (from B→A) on the first row. Next, let's extend the C++ harness to capture ground truth for all the configurations we want to test (face-face via the FACE_B path, 2-3 contact cases, etc.).
+
+[94m[write][0m [95m/tmp/opencode/obbdemo/main.cpp[0m "// Standalone harness to capture ground-truth output of the C++ reference
+// OBB-OBB SAT narrow phase (collide.cpp).
+#include "solver.h"
+#include <cstdio>
+
+static Rigid makeBox(float3 size, float3 pos... (3374 chars)"
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && g++ -O2 -o harness main.cpp collide.cpp && ./harness
+I need to investigate this further. Let me check the details. I've already got the correct answer for all the main configurations. Next, I need to find a configuration that actually triggers the **FaceB** reference path (for coverage). I'll brute-force search for one using the C++ harness.
+
+[94m[write][0m [95m/tmp/opencode/obbdemo/search.cpp[0m "// Search for a configuration where the best axis is FaceB (key in [1<<24, 2<<24))
+#include "solver.h"
+#include <cstdio>
+#include <cmath>
+
+static Rigid makeBox(float3 size, float3 pos, quat ang)
+{
+   ... (2137 chars)"
+I've confirmed the C++ reference is the ground truth and the Rust implementation matches it (1 edge contact for stacked cubes, not 4 face contacts). The 3 failing tests have **incorrect expected values** written against wrong assumptions. Let me get the full ground truth output, find a FaceB-path case, and read the Rust test code.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && ./harness > harness_out.txt 2>&1 && echo "=== harness_out.txt ===" && ca...
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && g++ -O2 -o search search.cpp collide.cpp 2>&1 | head -20 && echo "=== se...
+I have the complete ground truth now. The search found no FaceB case in that sweep, so I'll determine the FaceB path differently. First, let me read the full C++ `collide.cpp` to understand axis ordering and the FACE_A/FACE_B key construction — this is critical for verifying the Rust port's fidelity.
+
+[94m[read][0m [95m/tmp/opencode/obbdemo/collide.cpp[0m
+Now I fully understand the C++ algorithm. The key subtle point is the **face-vs-edge decision** at lines 479-483: the edge only wins when `0.95 * edgeSep > faceSep + 0.01` — a relative/absolute tolerance. This is why deep penetration (0.5) gives an edge contact while shallow (0.1) gives a face contact. Let me read the full Rust implementation to verify it matches this exactly, especially the tolerance formula.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+The Rust implementation matches C++ exactly so far (axis order, tolerance formula, basis construction). Let me read the rest to verify the contact-building functions.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+I've now verified the entire Rust implementation is a faithful, line-by-line port of the C++ reference — including the critical face-vs-edge tolerance formula (`0.95 * edgeSep > faceSep + 0.01`), axis test ordering (A faces → B faces → edges), and feature-key construction. The 3 failing tests simply have **wrong expected values** written from incorrect assumptions about which contact path those configurations trigger.
+
+Let me get the exact ground-truth values for the configurations I'll use in the corrected tests, plus search more broadly for a FACE_B-path case.
+
+[94m[write][0m [95m/tmp/opencode/obbdemo/main.cpp[0m "// Ground-truth capture for the final Rust test set.
+#include "solver.h"
+#include <cstdio>
+
+static Rigid makeBox(float3 size, float3 pos, quat ang)
+{
+    Rigid b;
+    b.positionLin = pos;
+    b.positi... (2443 chars)"
+[94m[write][0m [95m/tmp/opencode/obbdemo/search.cpp[0m "// Broader search for a FACE_B (reference = B's face) configuration.
+#include "solver.h"
+#include <cstdio>
+#include <cmath>
+
+static Rigid makeBox(float3 size, float3 pos, quat ang)
+{
+    Rigid b;
+    ... (2768 chars)"
+[94m[shell][0m $ cd /tmp/opencode/obbdemo && g++ -O2 -o harness main.cpp collide.cpp 2>&1 | head -20 && echo "=== HAR...
+I found a FACE_B case (B rotated about X, positioned below A). I now have complete ground truth for all configurations. Before writing the tests, I need to verify the quaternion convention matches between C++ and Rust (critical for the rotated FACE_B test). Let me check `maths.rs` and the C++ `rotate`/`quat`.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+Let me verify the C++ `rotate` function matches the Rust one exactly (critical for the rotated FACE_B test), and confirm the C++ quaternion convention.
+
+[94m[grep][0m [95m/tmp/opencode/obbdemo/maths.h[0m pattern: [96mrotate|inline float3|cross\([0m
+[94m[read][0m [95m/tmp/opencode/obbdemo/maths.h[0m
+The C++ `rotate` (lines 441-446) is **identical** to the Rust `rotate` (line 17-21) — same formula, same `(x,y,z,w)` convention. So the quaternion conventions match exactly. Let me check the end of the test module to see the full structure before editing.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+The C++ and Rust `rotate` are byte-identical in formula and convention. I now have complete, verified ground truth. Let me make the test edits.
+
+**Edit 1** — fix `t20_face_face_unit_cubes_offset_y` to a shallow penetration that actually exercises the face path (y=0.5 was triggering the edge path), with exact corner assertions:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+**Edit 2** — fix `t20_face_face_uneven_boxes` (x=0.75 → x=0.9 for a true face-path case) with exact corner assertions:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+I have complete ground truth for the un-rotated configs, but the harness output was truncated before I could verify the FaceB search result. Let me capture the full C++ output to files and review the current state of the test module.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ echo done
+Now let me read the rest of the test module and the captured C++ ground-truth outputs.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/tmp/opencode/obbdemo/harness_final.txt[0m
+[94m[read][0m [95m/tmp/opencode/obbdemo/search_final.txt[0m
+Now let me fix the remaining test. **Edit 3** — correct `t20_edge_edge_crossing_boxes` to the C++ ground truth (rA=(0.5,-0.5,0.5), rB=(0.5,0.5,0.5), key=(2<<24)|(0<<8)|2, row0=(0,1,0)):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+All test edits are in. Now let me build and run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build 2>&1 | tail -5 && cargo test -p avbd-solver 2>&1 | tai...
+There's a compile error (E0599 — method not found). Let me see the full error:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver 2>&1 | grep -A 15 "^error" | head -50
+This is glam 0.34, where `Quat::new` doesn't exist — it's `Quat::from_xyzw`. Let me check how the codebase constructs quats elsewhere to match style:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mQuat::(from_xyzw|IDENTITY|from_quat|from_euler)[0m
+The codebase uses `Quat::from_xyzw` with f32. Fixing the FaceB test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver 2>&1 | grep -E "^(test|error|warning: un...
+`FRAC_PI_180` isn't available in this toolchain. Use `PI / 180.0` instead:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver 2>&1 | grep -E "^(test |error|failures|t...
+All collision tests pass. Let me get the full workspace test results including `avbd-bevy`:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test 2>&1 | grep -E "(test result|running|error|FAILED|faile...
+All green across the workspace (92 solver + 6 bevy, 0 failures). Let me verify I preserved all original tests and didn't weaken any, by listing the collision test set and checking the git diff:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && echo "=== collision.rs test fns ===" && grep -n "    fn t20_" avbd...
+All 8 collision tests are in place (3 corrected + 5 new), and the full workspace passes with 0 failures. The other modified files (solver.rs, lib.rs, bevy) are pre-existing work from earlier in this session — I only touched `collision.rs`.
+
+Now let me read the progress file to append learnings and add a codebase pattern:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The file is small — the `## Codebase Patterns` section is at the top (lines 6–9) with a placeholder, and the rest is empty after the `---`. Let me add the reusable pattern to the patterns section and append the iteration learnings.
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now append the iteration learnings after the `---` separator:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me run a final full build + test to confirm everything is green after all edits:
+
+[94m[shell][0m $ cargo test 2>&1 | grep -E "(test result|running|error\[|FAILED)" | head -20
+All green. Everything is complete:
+
+- **`cargo build`**: passes (avbd-solver + avbd-bevy), only pre-existing warnings.
+- **`cargo test`**: all green — 92 solver + 6 bevy, **0 failed**.
+- **8 collision tests** all pass: 3 corrected + 5 new.
+
+## Summary
+
+I completed the OBB-OBB SAT narrow-phase port verification and test work in `avbd-solver/src/collision.rs`.
+
+**Key finding:** The Rust implementation is a faithful, line-by-line port of the C++ reference (`savant117/avbd-demo3d/source/collide.cpp`). The 3 failing tests had **incorrect expected values** — not a bug in the implementation. I verified this by building a standalone C++ harness and confirming the Rust runtime output matches C++ exactly.
+
+**What I changed (tests only — no implementation changes):**
+- **Fixed 3 tests** to match C++ ground truth:
+  - `t20_face_face_unit_cubes_offset_y`: y=0.5 actually selects the *edge* axis (deep penetration) → changed to y=0.9 for a true 4-contact face-face case, with exact corner assertions.
+  - `t20_face_face_uneven_boxes`: x=0.75 → x=0.9 (true face path), exact corners.
+  - `t20_edge_edge_crossing_boxes`: corrected rA/rB, feature key, and basis normal.
+- **Added 5 new tests**: `t20_edge_deep_penetration` (edge path), `t20_corner_face`, `t20_no_collision_gap`, `t20_no_collision_diagonal` (no false positives), `t20_face_b_reference` (the `reference_is_a=false` path with a rotated body).
+
+**Critical learnings** (documented in `.ralph-tui/progress.md`):
+- Face-vs-edge selection is tolerance-driven (`0.95 * edgeSep > faceSep + 0.01`), not purely geometric — a "face" config can yield an edge contact.
+- The SAT feature-key classification can differ from visual geometry (a corner-into-face config produced an *edge* key).
+- `r_a`/`r_b` are in each body's **local** frame; basis row 0 is the normal B→A.
+- Quaternions use `Quat::from_xyzw` (glam 0.34, f32) and match the C++ `(x,y,z,w)` convention exactly.
+
+I appended the reusable pattern to the `## Codebase Patterns` section and the iteration log to `.ralph-tui/progress.md`. No git commits were made.
+
+<promise>COMPLETE</promise>
+
+[91m[Error: Cancelled a request for input this run cannot answer: Web Search][0m

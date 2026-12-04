@@ -8,3 +8,4 @@
 //! solver can drive all forces polymorphically through `Box<dyn Force>`.
 pub mod spring;
 pub mod joint;
+pub mod manifold;
