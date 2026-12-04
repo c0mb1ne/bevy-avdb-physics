@@ -30,6 +30,7 @@
 //! reference is the source of truth for the algorithm details.
 
 use crate::body::RigidBody;
+use crate::collision::broad_phase;
 use crate::force::{Force, SolverParams};
 use crate::forces::manifold::Manifold;
 use crate::maths::{self, Mat3, Quat, Vec3};
@@ -79,22 +80,20 @@ impl Solver {
     /// Advance the simulation by one timestep — C++ `Solver::step()`.
     pub fn step(&mut self) {
         self.steps += 1;
-        // 1. Broadphase collision detection.
-        //    Naive O(n^2) bounding-sphere overlap (half the space diagonal of
-        //    each box, C++ `Rigid::radius`): for every pair of overlapping
-        //    spheres that has no existing force between the two bodies, create
-        //    a new `Manifold`. A surviving manifold is itself a force, so the
-        //    `constrained_to` check keeps the existing manifold for a pair that
-        //    is still touching — its per-contact state (penalty, lambda, stick,
-        //    C0) persists across frames via the feature-key merge in
+        // 1. Broadphase collision detection (naive O(n^2), C++ `Solver::step`).
+        //    The broad phase reports every pair of bodies whose bounding
+        //    spheres (half the space diagonal of each box, C++ `Rigid::radius`)
+        //    overlap; for each candidate pair that has no existing force
+        //    between the two bodies, create a new `Manifold` so the narrow
+        //    phase (`Manifold::initialize` -> `collide`) can test it. A
+        //    surviving manifold is itself a force, so the `constrained_to`
+        //    check keeps the existing manifold for a pair that is still
+        //    touching — its per-contact state (penalty, lambda, stick, C0)
+        //    persists across frames via the feature-key merge in
         //    [`Manifold::initialize`].
-        for a in 0..self.bodies.len() {
-            for b in (a + 1)..self.bodies.len() {
-                let dp = self.bodies[a].position - self.bodies[b].position;
-                let r = self.bodies[a].radius + self.bodies[b].radius;
-                if dp.dot(dp) <= r * r && !self.forces.iter().any(|f| f.constrained_to(a, b)) {
-                    self.forces.push(Box::new(Manifold::new(a, b)));
-                }
+        for (a, b) in broad_phase(&self.bodies) {
+            if !self.forces.iter().any(|f| f.constrained_to(a, b)) {
+                self.forces.push(Box::new(Manifold::new(a, b)));
             }
         }
 

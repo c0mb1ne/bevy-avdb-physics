@@ -78,6 +78,33 @@ pub struct CollisionResult {
     pub basis: Mat3,
 }
 
+/// Naive O(n²) broad phase — the broadphase loop of C++ `Solver::step`
+/// (`solver.cpp`).
+///
+/// Returns the candidate contact pairs: every pair `(a, b)` of bodies with
+/// `a < b` whose bounding spheres overlap, i.e. where `dot(dp, dp) <= r * r`
+/// with `dp = position_a - position_b` and `r = radius_a + radius_b`. Each
+/// body's `radius` is half the space diagonal of its box (C++ `Rigid::radius`),
+/// so this is a loose, cheap spatial test: it is a *necessary* but not
+/// *sufficient* condition for contact — the narrow phase ([`collide`]) decides
+/// whether the OBBs actually intersect.
+///
+/// Pairs are returned in the C++ loop order (ascending `a`, then `b`), with
+/// `a < b` in every pair.
+pub fn broad_phase(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    for a in 0..bodies.len() {
+        for b in (a + 1)..bodies.len() {
+            let dp = bodies[a].position - bodies[b].position;
+            let r = bodies[a].radius + bodies[b].radius;
+            if dp.dot(dp) <= r * r {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}
+
 /// OBB-OBB SAT narrow phase — C++ `Manifold::collide`.
 ///
 /// Returns the contacts between the two bodies, or an empty contact list when
@@ -682,6 +709,100 @@ mod tests {
                 assert!((d - expected).abs() < 1e-5, "row {} x row {} = {}", i, j, d);
             }
         }
+    }
+
+    /// A unit cube at the given position (radius = sqrt(3)/2 ≈ 0.866).
+    fn cube(position: Vec3) -> RigidBody {
+        RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, position, Vec3::ZERO)
+    }
+
+    #[test]
+    fn t18_broad_phase_returns_overlapping_pair() {
+        // Two unit cubes with a 0.1 penetration (centers 0.9 apart): well
+        // inside the sum of their bounding radii (sqrt(3) ≈ 1.732), so they
+        // are a candidate pair.
+        let bodies = vec![cube(Vec3::ZERO), cube(Vec3::new(0.0, 0.9, 0.0))];
+        assert_eq!(broad_phase(&bodies), vec![(0, 1)]);
+    }
+
+    #[test]
+    fn t18_broad_phase_ignores_non_overlapping_pair() {
+        // Two unit cubes 5 units apart: far outside the sum of their bounding
+        // radii (sqrt(3) ≈ 1.732), so they are not a candidate pair.
+        let bodies = vec![cube(Vec3::ZERO), cube(Vec3::new(5.0, 0.0, 0.0))];
+        assert!(broad_phase(&bodies).is_empty());
+    }
+
+    #[test]
+    fn t18_broad_phase_mixed_configuration_returns_only_overlapping_pairs() {
+        // Cube 0 at the origin, cube 1 at x = 0.5 (0.5 < sqrt(3), overlapping),
+        // cube 2 at x = 5.0 (far from both). Only (0, 1) is a candidate.
+        let bodies = vec![
+            cube(Vec3::ZERO),
+            cube(Vec3::new(0.5, 0.0, 0.0)),
+            cube(Vec3::new(5.0, 0.0, 0.0)),
+        ];
+        assert_eq!(broad_phase(&bodies), vec![(0, 1)]);
+    }
+
+    #[test]
+    fn t18_broad_phase_all_pairs_close_together() {
+        // Three unit cubes in a tight triangle: every pair is within sqrt(3)
+        // of each other (the largest center distance here is sqrt(2) ≈ 1.414),
+        // so all three pairs are candidates, in loop order.
+        let bodies = vec![
+            cube(Vec3::ZERO),
+            cube(Vec3::new(1.0, 0.0, 0.0)),
+            cube(Vec3::new(1.0, 1.0, 0.0)),
+        ];
+        assert_eq!(broad_phase(&bodies), vec![(0, 1), (0, 2), (1, 2)]);
+    }
+
+    #[test]
+    fn t18_broad_phase_touching_spheres_are_candidates() {
+        // Bounding spheres exactly touching (center distance == sum of the
+        // radii): the C++ `dot(dp, dp) <= r * r` test includes the pair.
+        let a = cube(Vec3::ZERO);
+        let r = a.radius + cube(Vec3::ZERO).radius;
+        let bodies = vec![a, cube(Vec3::new(r, 0.0, 0.0))];
+        assert_eq!(broad_phase(&bodies), vec![(0, 1)]);
+    }
+
+    #[test]
+    fn t18_broad_phase_just_outside_radii_is_not_a_candidate() {
+        // Center distance just beyond the sum of the radii: no candidate pair.
+        let a = cube(Vec3::ZERO);
+        let r = a.radius + cube(Vec3::ZERO).radius;
+        let bodies = vec![a, cube(Vec3::new(r + 0.1, 0.0, 0.0))];
+        assert!(broad_phase(&bodies).is_empty());
+    }
+
+    #[test]
+    fn t18_broad_phase_uses_each_body_radius() {
+        // A 10x1x1 box (radius sqrt(25.5) ≈ 5.05) and a unit cube (radius
+        // sqrt(3)/2 ≈ 0.866): the sum of the radii is ≈ 5.916, so a center
+        // distance of 5.0 is a candidate while 6.0 is not.
+        let big = RigidBody::new(Vec3::new(10.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let r = big.radius + cube(Vec3::ZERO).radius;
+        assert!(5.0 < r && r < 6.0, "sum of radii = {}", r);
+
+        let bodies = vec![
+            RigidBody::new(Vec3::new(10.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO),
+            cube(Vec3::new(5.0, 0.0, 0.0)),
+        ];
+        assert_eq!(broad_phase(&bodies), vec![(0, 1)]);
+
+        let bodies = vec![
+            RigidBody::new(Vec3::new(10.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO),
+            cube(Vec3::new(6.0, 0.0, 0.0)),
+        ];
+        assert!(broad_phase(&bodies).is_empty());
+    }
+
+    #[test]
+    fn t18_broad_phase_empty_and_single_body_have_no_pairs() {
+        assert!(broad_phase(&[]).is_empty());
+        assert!(broad_phase(&[cube(Vec3::ZERO)]).is_empty());
     }
 
     #[test]

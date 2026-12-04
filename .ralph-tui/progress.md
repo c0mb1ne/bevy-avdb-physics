@@ -14,6 +14,7 @@ after each iteration and it's included in prompts for context.
 - **Friction-cone + stick update (`avbd-solver/src/forces/manifold.rs`)** — clamp normal force `F[0] = min(F[0], 0)`; scale tangents to the cone `|t| ≤ μ·|n|` with `μ = sqrt(fA·fB)`. Critically, `stick` and the friction penalty ramp (`penalty[1..2]`) are updated **only inside** the `friction_scale ≤ bounds` block — while sliding they keep their previous values (port this exactly, don't hoist it out).
 - **Broad-phase persistence via `Force::constrained_to` (`avbd-solver/src/solver.rs`)** — the naive O(n²) broad phase creates a `Manifold` for every bounding-sphere-overlapping pair *unless* the pair already has a force: `!self.forces.iter().any(|f| f.constrained_to(a, b))`. A surviving manifold is itself a force, so this single check both reuses the existing manifold (its per-contact state persists via the feature-key merge in `initialize`) and avoids duplicates. `constrained_to` must check both body orders (`(a == x && b == y) || (a == y && b == x)`) because pairs are created with `a < b` but queried in arbitrary order.
 - **No `Box<dyn Force + Any>` — verify state via public API** — `Any` is not an auto trait, so `dyn Force + Any` is rejected (E0225); the solver's `Vec<Box<dyn Force>>` cannot be downcast. To test persistence at the solver level, count forces connecting a pair through the public `constrained_to` (count stays 1 across frames, never 2); to assert on internal per-contact state (penalty/lambda/stick), test the concrete type directly in its own `mod tests` where private fields are accessible.
+- **Broad phase as a pure spatial-test function (`avbd-solver/src/collision.rs`)** — `broad_phase(bodies: &[RigidBody]) -> Vec<(usize, usize)>` is a pure function of body positions/radii (no solver state), so the spatial test is unit-testable against exact candidate-pair sets; the solver keeps only the *force-management* part in `step()` (create a `Manifold` per candidate pair not already `constrained_to`). The C++ does both in one loop (`solver.cpp` 138–147) — splitting it makes the spatial test directly verifiable while the solver-level tests (t18_solver_broad_phase_*) keep verifying the force-creation behavior. Pair order is (a, b) with `a < b`, matching the C++ loop order.
 
 ---
 
@@ -91,5 +92,37 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 111 solver + 6 bevy = 117 passing, 0 failed (baseline was 105 + 6 = 111; the 6 new tests all pass).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-008
+
+### What was implemented
+- Extracted the broad phase out of `Solver::step()` (which US-026 had inlined) into a pure, standalone function `broad_phase(bodies: &[RigidBody]) -> Vec<(usize, usize)>` in `avbd-solver/src/collision.rs` (per PLAN.md / lib.rs, collision.rs is where broad + narrow phase live).
+- The function returns every pair `(a, b)` with `a < b` whose bounding spheres overlap, using exactly the C++ spatial test: `dot(dp, dp) <= r * r` with `dp = position_a - position_b` and `r = radius_a + radius_b` (each radius is half the space diagonal of the box — C++ `Rigid::radius`). Pairs come back in the C++ loop order (ascending `a`, then `b`).
+- `Solver::step()` now calls `broad_phase(&self.bodies)` first (step 1) and creates a `Manifold` for each candidate pair that has no existing force (`constrained_to` check unchanged), before the force-initialization/drain loop that runs the narrow phase (`Manifold::initialize` -> `collide`). Behavior is unchanged from US-026 — only the spatial test moved into its own testable function.
+- Added 8 unit tests in `collision.rs` (`t18_broad_phase_*`) verifying the candidate-pair set for known configurations:
+  - `t18_broad_phase_returns_overlapping_pair` — two unit cubes 0.9 apart (inside sum of radii sqrt(3) ≈ 1.732) → `[(0, 1)]`.
+  - `t18_broad_phase_ignores_non_overlapping_pair` — cubes 5 apart → empty.
+  - `t18_broad_phase_mixed_configuration_returns_only_overlapping_pairs` — 3 cubes, only (0, 1) overlapping → `[(0, 1)]`.
+  - `t18_broad_phase_all_pairs_close_together` — tight triangle, all 3 pairs candidates in loop order → `[(0, 1), (0, 2), (1, 2)]`.
+  - `t18_broad_phase_touching_spheres_are_candidates` — center distance exactly equal to the radius sum is included (the `<=` semantics of the C++ test).
+  - `t18_broad_phase_just_outside_radii_is_not_a_candidate` — radius sum + 0.1 → empty.
+  - `t18_broad_phase_uses_each_body_radius` — mixed sizes (10x1x1 box + unit cube): 5.0 apart is a candidate, 6.0 is not (sum ≈ 5.916).
+  - `t18_broad_phase_empty_and_single_body_have_no_pairs` — 0 and 1 bodies → empty.
+
+### Files changed
+- `avbd-solver/src/collision.rs` — new `pub fn broad_phase` (before `collide`) + 8 `t18_broad_phase_*` tests + `cube` test helper.
+- `avbd-solver/src/solver.rs` — `step()` broad-phase loop replaced with `for (a, b) in broad_phase(&self.bodies) { ... }`; added `use crate::collision::broad_phase;`; updated the step comment.
+- `.ralph-tui/progress.md` — this section + one new codebase pattern.
+
+### Learnings
+- **The C++ broad phase does spatial test and force management in one loop** (`solver.cpp` 138–147); splitting it into a pure spatial-test function (`broad_phase`) keeps the solver's logic identical while making the spatial test independently unit-testable with exact pair-set assertions.
+- **Boundary semantics matter**: the C++ test is `<=` (touching bounding spheres are candidates). The exact-boundary test works because `dp.dot(dp)` computes the identical `r * r` product, so the comparison is exactly equal — no floating-point drift.
+- **`RigidBody` is not `Copy`/`Clone`** — in tests, a body moved into one `vec![...]` cannot be reused in a second one; construct it fresh per scenario.
+- **Test prefix is topic-based, not module-based**: the `t18_*` series covers broad-phase/pendulum work and lives in both `solver.rs` and `joint.rs`. The new function-level tests use `t18_broad_phase_*` (no `solver` qualifier) to group with the existing solver-level `t18_solver_broad_phase_*` tests, and were inserted before the `t20_*` tests in `collision.rs` to keep numeric order.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 119 solver + 6 bevy = 125 passing, 0 failed (baseline was 111 + 6 = 117; the 8 new tests all pass). The 24 lib-test warnings are pre-existing (verified by stashing changes and rebuilding the pristine tree — same 24).
 - No git commits made (engine commits automatically).
 

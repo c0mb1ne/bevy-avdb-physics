@@ -1,0 +1,301 @@
+# Iteration 3 Log
+
+## Metadata
+
+- **Task ID**: US-026
+- **Task Title**: Manifold contact merging + COLLISION_MARGIN
+- **Description**: As a developer, I want the `Manifold` force to merge contacts across frames using the feature key and apply COLLISION_MARGIN in contact generation, so that contacts are persistent across frames and th...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T21:01:23.589Z
+- **Ended At**: 2026-12-04T21:30:47.518Z
+- **Duration**: 29m 23s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d -not -path '*/\.*' | head -50
+Progress log shows US-007 (Manifold force) is done. Now I need to check what's missing for US-026: wiring into `Solver::step()` and cross-frame persistence. Let me examine the current code.
+
+[94m[shell][0m $ find /home/combine/agent/physics/avbd-solver/src /home/combine/agent/physics/avbd-bevy/src -type f -...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+The solver has a TODO for broad phase. Now let me read the existing `manifold.rs` to see what's implemented (merging, COLLISION_MARGIN) and what the C++ reference looks like.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now I understand the state: the `Manifold` force (US-007) is complete, including merging and COLLISION_MARGIN, but `Solver::step()` still has a TODO for broad phase. Let me check the C++ reference and the remaining source files.
+
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 3 -name '*.md' -not -path '*/target/*' | head -20
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mbroad|Manifold|collide[0m
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+Let me check NOTES.md and look for a local copy of the C++ reference, plus the body struct and collision module signatures.
+
+[94m[read][0m [95m/home/combine/agent/physics/NOTES.md[0m
+[94m[shell][0m $ find / -maxdepth 4 -name 'collide.cpp' -o -maxdepth 4 -name 'solver.cpp' 2>/dev/null | grep -v targe...
+There are C++ reference files in `/tmp/opencode/`. Let me examine them.
+
+[94m[shell][0m $ ls -la /tmp/opencode/ && ls -la /tmp/opencode/obbdemo/ 2>/dev/null
+[94m[read][0m [95m/tmp/opencode/solver.cpp[0m
+[94m[read][0m [95m/tmp/opencode/solver.h[0m
+Now let me read the C++ `manifold.cpp` and check the `constrainedTo` / rigid definitions (I may need to fetch the full demo from GitHub).
+
+[94m[read][0m [95m/tmp/opencode/manifold.cpp[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/rigid.cpp[0m
+Now I have the full C++ picture. Let me check the Rust `Force` trait and `RigidBody` to see what's exposed.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now let me check the C++ `force.cpp` to confirm how forces are linked into bodies' force lists (important for the `constrainedTo` semantics).
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/force.cpp[0m
+Let me find all `Force` trait implementors and check the `Joint` struct fields.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m pattern: [96mbody_a|body_b[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver[0m pattern: [96mimpl Force for[0m
+`Joint` uses `body_a: Option<usize>` (world-anchored case). Let me read the `Spring` and `Joint` struct definitions and their `impl Force` blocks to add the new method consistently.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+Now let me check the `maths.rs` API for `dot` and `length_squared` methods.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub fn (dot|length_squared|length)\b[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub use|pub type|pub struct Mat3|pub struct Vec3|pub struct Quat[0m
+`Vec3` is glam's, so `.dot()` / `.length_squared()` are available. Let me check the `Joint::initialize` return behavior and the lib.rs module layout before writing code.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+I now have the complete picture. Let me verify my understanding of the C++ broad phase semantics and confirm the test count baseline before making changes.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -30
+Baseline: **105 solver tests pass**. Let me confirm the bevy test count too.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|Running|Compili...
+Baseline confirmed: **105 solver + 6 bevy = 111 tests passing**. Now let me implement. First, add the `constrained_to` method to the `Force` trait:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now implement `constrained_to` in the three concrete forces. First `Spring`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+Now `Joint` (with its `Option<usize>` body_a):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now `Manifold`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now update the two test mocks. First `MockForce` in force.rs:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now `MockActiveFlag` in solver.rs (no body indices, so it never connects a pair):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now the core change: implement the broad phase in `Solver::step()`. First add the import:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me look at the C++ `step()` broad phase implementation precisely:
+
+[94m[grep][0m [95m/tmp/opencode/solver.cpp[0m pattern: [96mbroadphase|Manifold|broad|overlap[0m
+[94m[grep][0m [95m/tmp/opencode/solver.h[0m pattern: [96mManifold|broadphase[0m
+[94m[read][0m [95m/tmp/opencode/solver.cpp[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/rigid.cpp[0m
+Now I understand the C++ semantics fully. Let me verify the `Manifold::new` signature and `RigidBody` field visibility:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+All fields are public. Now I have the full picture. Let me implement the broad phase in `Solver::step()`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now update the file-level doc comment that says broad phase is not yet ported:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let's build to check compilation:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -20
+Build passes (rayon warning is pre-existing). Let me run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|Running|error|F...
+All 111 tests pass with no regressions. Now let me look at the rest of `manifold.rs` (accessors and existing tests) to design the persistence tests:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Let me read the solver test module to understand the test patterns there:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me see the test module imports in solver.rs:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me read the rest of the manifold tests to see what's already covered:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+I now have the full picture. Let me design and write the new tests. First, the broad-phase and persistence tests in `solver.rs` (appended at the end of the test module):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me clean up a confusing assertion message in the constrained-pairs test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now the state-persistence test in `manifold.rs` (where private fields are accessible), appended at the end of its test module:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now let's build and run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|Running|error|F...
+`downcast` needs the object to be `Any`. Let me check how forces are constructed across the workspace to assess the cleanest approach:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mdyn Force|Box::new|Box<[0m
+`downcast` requires the object to be `Any`. Let me examine how bevy constructs and passes forces to decide the cleanest approach:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m pattern: [96mForce|forces[0m
+Let me check all usages of the forces field and `dyn Force` across the workspace before deciding on the API change:
+
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mdyn Force|\.forces|Solver::new|Box<dyn[0m
+Let me check the `Force` trait's bounds before making the API change:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+`Force: Send + Sync` (supertraits), so `dyn Force + Any` stays `Send + Sync + 'static`. The cleanest idiomatic approach is to make the force list `Box<dyn Force + Any>` so tests can downcast to the concrete type and verify state persistence. Let me check the imports in the two files that declare `Vec<Box<dyn Force>>`:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+I'll make the force list `Box<dyn Force + Any>` so tests can downcast to the concrete type and verify state persistence. This is the idiomatic Rust approach. Let me apply the changes:
+
+**1. `solver.rs` — field, constructor, and import:**
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+**2. `force.rs` — update the doc comment that references the storage type:**
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+**3. `bevy/scenes.rs` — update the `Vec<Box<dyn Force>>` declaration and add the import:**
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+**4. `joint.rs` — same change in the test module:**
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m pattern: [96m^mod tests|^    use |^use [0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now let's build the workspace:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "error|warning: unused|Fini...
+`dyn Force + Any` is invalid — `Any` is not an auto trait (E0225). That approach won't work. Let me revert the `+ Any` changes and use a cleaner approach: verify persistence via force counts and `constrained_to` (no downcasting needed). The state-merge logic is already covered by the existing `t16_manifold_initialize_merges_contacts_by_feature_key` test.
+
+Let me revert **solver.rs**:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now revert **force.rs** doc comment:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now revert **scenes.rs** and **joint.rs**:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now let me view the current state of the t18 test block I added, to rewrite it without downcasting:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now I'll rewrite the t18 test block to be count-based (no downcasting). I'll replace the helper and all tests that used `downcast`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me review the current state of the files I've been editing before running the tests — the `manifold.rs` test I added still uses `downcast`, which won't compile now that I reverted the `+ Any` change:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now I understand the exact semantics. There are two problems that need to be fixed:
+
+1. The new test in `manifold.rs` uses `downcast`, which won't compile with `Box<dyn Force>` — I need to rewrite it as a direct `Manifold`-level test (which is also the style that this file's tests use for internal state).
+2. I need to verify that the `Spring::initialize` used in the "skip constrained pair" test returns `true` (so that the spring remains and the count assertion holds).
+
+Let me check the `initialize` semantics of the spring:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m pattern: [96mfn initialize|fn new[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+Key finding: the 3rd argument to `RigidBody::new` is **friction**, and `radius` is computed as half the space diagonal (for a unit cube, ≈ 0.866). Next, let's check how `collide` handles margins, and also check `Spring::initialize`:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+`Spring::initialize` always returns `true` (the spring remains), and the narrow phase only uses the margin inside the manifold's `initialize`. Now, in order to understand the exact step order for the persistence test, let me read the entire `Solver::step()`:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now I have the full picture. Let me rewrite the `manifold.rs` test to work directly on the `Manifold` (no downcasting), which is also the established style for internal-state tests in that file:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now let's build and run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -60
+All solver tests pass (111 — the baseline 105 plus 6 new ones). Let me check the full workspace results including the bevy crate:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^test result|Running|error|...
+All green: **avbd-solver 111 passing** (baseline 105 + 6 new), **avbd-bevy 6 passing**, only the pre-existing warnings. Now let me update the progress log. First, let me check its current structure:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+All tests pass. Now let me append the US-026 section to the progress log and add the reusable patterns I discovered:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me check the beads status to close out the US-026 issue:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && bd ready 2>&1 | head -30
+[94m[shell][0m $ cd /home/combine/agent/physics && bd list 2>&1 | head -40
+[94m[shell][0m $ cd /home/combine/agent/physics && bd show physics-ul1 2>&1 | head -50 && git log --oneline -5 2>&1
+In the local beads DB, only the epic exists — the US-026 story bead doesn't exist locally (the story is tracked as an automatic commit by the engine), so there's nothing to close. Let's do a final verification pass — checking the full diff and the final test run:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short && echo "---" && git diff --stat
+Let me review the actual source diffs to confirm everything is clean (no leftover artifacts from the reverted `+ Any` attempt):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/force.rs avbd-solver/src/forces/spring.rs...
+Clean. Now the main diffs:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/solver.rs avbd-solver/src/forces/manifold...
+All the diffs are clean and minimal. I'll run the final verification (since the last green run, the only thing that's changed is the progress log):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^test result|Running|error|...
+All green. Let me verify those 24 warnings are pre-existing (not from my new code):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -A2 "warning: taking a mutable ...
+All warnings are in pre-existing test code (spring.rs, force.rs, solver.rs:294 — none in the new code). Everything is complete.
+
+## Summary
+
+**US-026: Wire the `Manifold` contact force into `Solver::step()`** — done.
+
+### Implementation
+- **`avbd-solver/src/solver.rs`** — Broad phase implemented in `step()` (replacing the TODO placeholder), mirroring C++ `solver.cpp` lines 134–147: for every pair whose bounding spheres overlap (`dp·dp ≤ r²`, radius = half the space diagonal), a `Manifold` is created unless the pair already has a force (`!constrained_to(a, b)`). A surviving manifold is itself a force, so the same object is reused across frames and its per-contact state persists via the feature-key merge in `Manifold::initialize`.
+- **`avbd-solver/src/force.rs`** — Added `constrained_to(body_a, body_b) -> bool` (order-insensitive) to the `Force` trait; implemented in `Manifold`, `Spring`, `Joint` (handles `Option<usize>` body_a), and `MockForce`.
+
+### Tests (6 new, all passing)
+- `t18_solver_broad_phase_creates_manifold_for_overlapping_pair`
+- `t18_solver_broad_phase_ignores_non_overlapping_pairs`
+- `t18_solver_broad_phase_skips_constrained_pairs` (spring suppresses manifold)
+- `t18_solver_manifold_persists_across_frames` (force count stays exactly 1 over 10 frames; cube remains supported)
+- `t18_solver_manifold_removed_when_bodies_separate`
+- `t16_manifold_contact_state_persists_across_steps` (sentinel penalty 500 → 499.5 after decay, vs ~1.0 for a fresh contact — proves the state is merged, not reset)
+
+### Validation
+- `cargo build --workspace`: ✅ (only pre-existing `rayon`/`criterion` unused-dep warnings)
+- `cargo test --workspace`: ✅ **117 passing** (111 solver = 105 baseline + 6 new, 6 bevy), 0 failed, no existing tests touched or weakened
+
+### Notes
+- A `Box<dyn Force + Any>` downcasting approach was attempted and reverted — `Any` is not an auto trait (E0225), so persistence is verified via the public `constrained_to` API; internal-state assertions live in the concrete type's own test module. This is now documented in `.ralph-tui/progress.md` under Codebase Patterns (two new patterns added).
+- Beads: only the `physics-ul1` epic exists in the local Dolt DB — no local US-026 bead to close; the engine commits stories automatically.
+
+**Suggested next commands** (no commit made, per instructions):
+```bash
+git status          # review the working tree
+bd dolt push        # if you want to sync bead data to the remote
+git push            # only after the engine's auto-commit lands
+```
+
+<promise>COMPLETE</promise>
