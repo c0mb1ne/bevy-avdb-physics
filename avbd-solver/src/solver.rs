@@ -444,6 +444,24 @@ mod tests {
         assert_eq!(solver.forces.len(), 1, "one inactive force should be removed");
     }
 
+    /// Build the 3-block chain used by the t15_ tests:
+    ///   block 0 — fixed (mass 0) at (0, 0, 0)
+    ///   block 1 — free (mass 1) at (0, -2, 0)
+    ///   block 2 — free (mass 1) at (0, -4, 0)
+    /// with spring 0-1 (rest 2, stiffness 100) and spring 1-2 (rest 2, stiffness 100).
+    fn build_3block_chain() -> Solver {
+        let block = |position: Vec3, density: f32| -> RigidBody {
+            RigidBody::new(Vec3::new(1.0, 1.0, 1.0), density, 0.5, position, Vec3::ZERO)
+        };
+        let block0 = block(Vec3::new(0.0, 0.0, 0.0), 0.0); // fixed (mass 0)
+        let block1 = block(Vec3::new(0.0, -2.0, 0.0), 1.0);
+        let block2 = block(Vec3::new(0.0, -4.0, 0.0), 1.0);
+        let bodies = vec![block0, block1, block2];
+        let spring1 = Spring::new(&bodies, 0, 1, Vec3::ZERO, Vec3::ZERO, 100.0, 2.0);
+        let spring2 = Spring::new(&bodies, 1, 2, Vec3::ZERO, Vec3::ZERO, 100.0, 2.0);
+        Solver::new(bodies, vec![Box::new(spring1), Box::new(spring2)])
+    }
+
     #[test]
     fn t14_solver_step_spring_converges_to_rest_length() {
         // Two unit boxes, 3 apart, connected by a spring of rest length 2 and
@@ -484,5 +502,70 @@ mod tests {
 
         let d = (solver.bodies[1].position - solver.bodies[0].position).length();
         assert!((d - 2.0).abs() < 1e-2, "distance = {} expected 2", d);
+    }
+
+    #[test]
+    fn t15_chain_3block_converges_to_rest_positions() {
+        // 3-block chain (top block fixed) hanging under gravity. The springs
+        // stretch to support the weight of the blocks below, so the equilibrium
+        // is NOT at the spring rest length:
+        //   d1 = r1 + 2*m*|g|/k1 = 2.0 + 2*1*10/100 = 2.2  (supports blocks 1 & 2)
+        //   d2 = r2 + m*|g|/k2   = 2.0 + 1*10/100 = 2.1   (supports block 2)
+        // Expected rest (equilibrium) positions: block1 = (0, -2.2, 0), block2 = (0, -4.3, 0).
+        //
+        // The implicit solve converges with numerical damping (measured: at step
+        // 1500, d1 = 2.20006, d2 = 2.10003, velocities ~5.7e-5; by step 2000 the
+        // system is exactly at rest). We run 1500 steps to be comfortably in the
+        // converged regime, and assert with a 1e-2 tolerance (the actual error is
+        // ~6e-5, well inside the bound).
+        let mut solver = build_3block_chain();
+        for _ in 0..1500 {
+            solver.step();
+        }
+        let b = &solver.bodies;
+
+        // The fixed top block never moves (mass 0 is skipped by the solver).
+        assert!((b[0].position - Vec3::ZERO).length() < 1e-9,
+            "fixed block moved: {:?}", b[0].position);
+
+        // Spring lengths converge to the stretched equilibrium.
+        let d1 = (b[0].position - b[1].position).length();
+        let d2 = (b[1].position - b[2].position).length();
+        assert!((d1 - 2.2).abs() < 1e-2, "d1 = {} expected 2.2", d1);
+        assert!((d2 - 2.1).abs() < 1e-2, "d2 = {} expected 2.1", d2);
+
+        // The blocks settle at their expected rest positions.
+        assert!((b[1].position - Vec3::new(0.0, -2.2, 0.0)).length() < 1e-2,
+            "block1 = {:?} expected (0, -2.2, 0)", b[1].position);
+        assert!((b[2].position - Vec3::new(0.0, -4.3, 0.0)).length() < 1e-2,
+            "block2 = {:?} expected (0, -4.3, 0)", b[2].position);
+
+        // The free blocks come to rest.
+        assert!(b[1].velocity.length() < 1e-2, "block1 velocity = {:?}", b[1].velocity);
+        assert!(b[2].velocity.length() < 1e-2, "block2 velocity = {:?}", b[2].velocity);
+    }
+
+    #[test]
+    fn t15_chain_3block_stability_no_nan() {
+        // The chain must remain numerically stable over a long run: every
+        // position and velocity must be finite (no NaN/Inf) and stay bounded
+        // near the origin (no explosion / runaway drift).
+        let mut solver = build_3block_chain();
+        const STEPS: usize = 2000;
+        for step in 0..STEPS {
+            solver.step();
+            for (i, body) in solver.bodies.iter().enumerate() {
+                assert!(body.position.is_finite(),
+                    "step {}: block {} position not finite: {:?}", step, i, body.position);
+                assert!(body.velocity.is_finite(),
+                    "step {}: block {} velocity not finite: {:?}", step, i, body.velocity);
+                // Bounded: the chain hangs near the origin; a runaway would
+                // quickly leave this box.
+                assert!(body.position.length() < 50.0,
+                    "step {}: block {} drifted too far: {:?}", step, i, body.position);
+                assert!(body.velocity.length() < 100.0,
+                    "step {}: block {} velocity too high: {:?}", step, i, body.velocity);
+            }
+        }
     }
 }

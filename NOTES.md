@@ -85,6 +85,12 @@
   cargo build + cargo test green (61 solver + 3 bevy); app ran 20s without crash (exit 124).
   Next: joint forces (ball-socket), t15.
 
+- t15 done: t15_chain_3block_converges_to_rest_positions + t15_chain_3block_stability_no_nan in
+  solver.rs tests (build_3block_chain: block0 fixed/mass0 (0,0,0); blocks 1&2 free mass1 (0,-2,0)/(0,-4,0);
+  springs 0-1 & 1-2 rest 2, stiffness 100; gravity -10). Gravity stretches springs to support the weight,
+  so equilibrium is NOT rest length: d1=r1+2mg/k1=2.2, d2=r2+mg/k2=2.1; rest positions block1=(0,-2.2,0),
+  block2=(0,-4.3,0). Converges ~step 1500 (d1=2.20006, d2=2.10003, v~5.7e-5), at rest ~step 2000 (v=0); stability: 2000 steps, finite pos/vel + bounded; deterministic f32. Next: joint forces (ball-socket).
+
 ## Gotchas
 - Rust: `//!` inner doc comments must precede any item incl. `pub mod` (E0753).
 - Bevy 0.20: `World::query::<D>(&mut self)` returns an owned QueryState; use `app.world_mut()`,
