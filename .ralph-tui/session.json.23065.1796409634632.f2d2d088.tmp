@@ -3,10 +3,10 @@
   "sessionId": "726f3712-4a72-4dc3-be5d-9093ce7b1f9f",
   "status": "running",
   "startedAt": "2026-12-04T15:42:58.039Z",
-  "updatedAt": "2026-12-04T18:05:33.180Z",
-  "currentIteration": 3,
+  "updatedAt": "2026-12-04T18:40:34.621Z",
+  "currentIteration": 4,
   "maxIterations": 10,
-  "tasksCompleted": 3,
+  "tasksCompleted": 4,
   "isPaused": false,
   "agentPlugin": "opencode",
   "trackerState": {
@@ -36,8 +36,8 @@
       {
         "id": "US-004",
         "title": "Headless pendulum test (50 bodies, 50,000:1 mass ratio)",
-        "status": "open",
-        "completedInSession": false
+        "status": "completed",
+        "completedInSession": true
       },
       {
         "id": "US-005",
@@ -197,6 +197,16 @@
       "durationMs": 261828,
       "startedAt": "2026-12-04T17:16:14.747Z",
       "endedAt": "2026-12-04T17:20:36.575Z"
+    },
+    {
+      "iteration": 4,
+      "status": "completed",
+      "taskId": "US-004",
+      "taskTitle": "Headless pendulum test (50 bodies, 50,000:1 mass ratio)",
+      "taskCompleted": true,
+      "durationMs": 2695565,
+      "startedAt": "2026-12-04T17:20:37.601Z",
+      "endedAt": "2026-12-04T18:05:33.166Z"
     }
   ],
   "skippedTaskIds": [],

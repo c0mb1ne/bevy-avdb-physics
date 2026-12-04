@@ -100,12 +100,13 @@
         "Run the Bevy app under a timeout (e.g. `timeout 30 cargo run` targeting avbd-bevy) and confirm it runs for the full duration without panicking (exit code 124 = killed by timeout, not a crash)"
       ],
       "priority": 5,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "dependsOn": [
         "US-001",
         "US-004"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-006",
@@ -517,6 +518,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-04T18:05:33.179Z"
+    "updatedAt": "2026-12-04T18:40:34.620Z"
   }
 }

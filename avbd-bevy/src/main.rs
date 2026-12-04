@@ -9,6 +9,10 @@
 //! t16: 3-block spring chain rendered from the AVBD solver (`SpringChainPlugin`);
 //!      the solver steps in a fixed-timestep `Update` system and writes each
 //!      body's transform; springs render as line segments between anchors.
+//! t19: 50-link pendulum is the app's scene (`PendulumPlugin`): fixed anchor,
+//!      48 unit links, heavy end ball (50,000× density), linear-only
+//!      infinite-stiffness joints; the solver steps once per frame like the
+//!      C++ demo, and joints render as line segments between body centers.
 //!
 //! Note: Bevy 0.20 API differences vs. 0.19 handled in `core_plugin.rs`:
 //! - Systems no longer take `&mut App`; use `&mut World` / `Commands` params.
@@ -23,16 +27,17 @@
 
 mod core_plugin;
 mod physics;
+mod pendulum;
 mod scenes;
 
 use bevy::prelude::*;
 use core_plugin::CorePlugin;
-use physics::SpringChainPlugin;
+use pendulum::PendulumPlugin;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_plugins(CorePlugin)
-        .add_plugins(SpringChainPlugin)
+        .add_plugins(PendulumPlugin)
         .run();
 }

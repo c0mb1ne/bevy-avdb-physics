@@ -39,8 +39,21 @@ pub struct BodyHandle {
 }
 
 /// Maps a Bevy entity (a spring's line segment) to the two bodies it connects.
+///
+/// Only used by the spring chain scene (t16 test); the app's live scene is
+/// the pendulum.
+#[allow(dead_code)]
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpringHandle {
+    /// Index of the first body in `Solver::bodies`.
+    pub body_a: usize,
+    /// Index of the second body in `Solver::bodies`.
+    pub body_b: usize,
+}
+
+/// Maps a Bevy entity (a joint's line segment) to the two bodies it connects.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JointHandle {
     /// Index of the first body in `Solver::bodies`.
     pub body_a: usize,
     /// Index of the second body in `Solver::bodies`.
@@ -52,11 +65,18 @@ pub struct SpringHandle {
 pub struct SolverResource {
     /// The AVBD solver — single source of truth for body state.
     pub solver: Solver,
-    /// Accumulated frame time (seconds) waiting to be stepped.
+    /// Accumulated frame time (seconds) waiting to be stepped. Only used by
+    /// the fixed-timestep `step_physics` (spring chain scene / t16 test); the
+    /// pendulum steps once per frame without an accumulator.
+    #[allow(dead_code)]
     pub accumulator: f32,
 }
 
 /// Build the spring chain scene (see [`crate::scenes::build_spring_chain`]).
+///
+/// Only used by the spring chain scene (t16 test); the app's live scene is
+/// the pendulum.
+#[allow(dead_code)]
 fn build_chain_scene(world: &mut World) {
     crate::scenes::build_spring_chain(world);
 }
@@ -91,7 +111,9 @@ pub fn to_solver_quat(q: Quat) -> SolverQuat {
 /// Step the solver on a fixed timestep, accumulating the frame delta.
 ///
 /// The frame delta is clamped so a long stall (debugger pause, focus loss)
-/// cannot trigger a death spiral of steps.
+/// cannot trigger a death spiral of steps. Only used by the spring chain
+/// scene (t16 test); the pendulum steps once per frame without an accumulator.
+#[allow(dead_code)]
 pub fn step_physics(time: ResMut<Time>, mut solver: ResMut<SolverResource>) {
     let frame_delta = time.delta_secs().min(0.1);
     solver.accumulator += frame_delta;
@@ -124,6 +146,9 @@ pub fn update_transforms(
 /// position to body B's position. The mesh data itself is never mutated: once
 /// the render world extracts an asset, in-place attribute updates are no longer
 /// possible, so the line is driven purely through its `Transform`.
+/// Only used by the spring chain scene (t16 test); the pendulum uses
+/// [`update_joint_lines`]-style updating in `pendulum.rs`.
+#[allow(dead_code)]
 pub fn update_spring_lines(
     solver: Res<SolverResource>,
     mut lines: Query<(&SpringHandle, &mut Transform)>,
@@ -145,8 +170,9 @@ pub fn update_spring_lines(
 }
 
 /// Plugin that builds the 3-block spring chain scene and runs the physics
-/// systems. Registered alongside [`crate::core_plugin::CorePlugin`] in
-/// `main.rs`.
+/// systems. Kept for the t16 headless test; the app's live scene is the
+/// pendulum (`PendulumPlugin`).
+#[allow(dead_code)]
 pub struct SpringChainPlugin;
 
 impl Plugin for SpringChainPlugin {
