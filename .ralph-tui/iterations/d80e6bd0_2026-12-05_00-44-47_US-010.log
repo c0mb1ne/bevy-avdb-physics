@@ -1,0 +1,99 @@
+# Iteration 6 Log
+
+## Metadata
+
+- **Task ID**: US-010
+- **Task Title**: Headless friction-slide test
+- **Description**: As a developer, I want a headless test of a block with initial velocity sliding on a ground with various friction coefficients that stops at the expected distance, so that I can verify friction (paper...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T21:44:47.476Z
+- **Ended At**: 2026-12-04T21:54:11.277Z
+- **Duration**: 9m 23s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d -not -path '*/target/*' -not -path '*/.git/*' -...
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfriction[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/avbd-solver/src /home/combine/agent/physics/avbd-solver/src/forces /h...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/tasks[0m pattern: [96mFig\.? 11|friction.*slide|slide.*friction|stopping distance|v0[0m
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/avbd-bevy/src
+[94m[shell][0m $ find /tmp/opencode -maxdepth 2 -name "*.cpp" -o -maxdepth 2 -name "*.h" -o -maxdepth 2 -name "*.md" ...
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t\d+_\w+[0m
+Let me check the C++ reference for the friction-slide scene setup (paper Fig. 11):
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/scenes.h[0m
+The C++ reference has a `sceneDynamicFriction` scene (block with velocity 10 on a ground, friction varying). Let me examine the C++ solver files so I can build a headless C++ harness for ground truth:
+
+[94m[read][0m [95m/tmp/opencode/solver.h[0m
+[94m[read][0m [95m/tmp/opencode/solver.cpp[0m
+The C++ reference scene `sceneDynamicFriction` uses blocks of (1,1,0.5) with velocity 10, and ground friction 0.5. Before finalizing the assertions, I need to actually measure how the Rust solver behaves in this scenario (friction at the bottom face exerts a torque, so the block may pitch over). Let's try writing a scratch test to measure the trajectory:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver scratch_friction_slide_probe -- --nocapt...
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver scratch_friction_slide_probe -- --nocapt...
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver scratch_friction_slide_probe -- --nocapt...
+Excellent! The probe results are very informative:
+
+| μ | Measured x | Theoretical value v₀²/(2μg) | Deviation |
+|---|---|---|---|
+| 0.1 | 12.4597 | 12.5 | −0.33% |
+| 0.3 | 4.1135 | 4.1667 | −1.28% |
+| 0.5 | 2.4405 | 2.5 | −2.38% |
+| 0.8 | 1.5166 | 1.5625 | −2.93% |
+| 1.0 | 0.9961 | 1.25 | −20% (block rotates/lifts off: at step 30, y=1.1113, ωz=−0.53) |
+
+In other words: the block slides flat (no rotation) for μ ≤ 0.8, and the stopping distance matches the Coulomb friction model within about 3%. For μ = 1.0, the torque from friction causes the block to rotate and leave the ground, which is why it deviates. This gives us a clean, well-defined test: μ ∈ {0.1, 0.3, 0.5, 0.8}, a relative tolerance of 5%, velocity at rest < 1e-3, and monotonicity of the stopping distance.
+
+Alright, let's replace the probe with the final test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t21_solver_friction_slide 2>&1 | tail -8
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t21_solver_friction_slide 2>&1 | grep -A...
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t21_solver_friction_slide 2>&1 | grep -E...
+The new test passes. Now run the full workspace build + test suite to verify nothing else broke:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^error|warning: unused|Fin...
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^error|test result|Running|...
+All green: avbd-solver 121 passing (120 + 1 new), avbd-bevy 6 passing, only the pre-existing unused-dep warnings. Now let me document the learnings in `.ralph-tui/progress.md`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Let me verify the final state of the test and run the full check one last time:
+
+[94m[shell][0m $ git status --short | head
+[94m[shell][0m $ git diff --stat
+The other changes (prd.json timestamps, session metadata) are ralph-tui engine byproducts, not mine. Final full validation run:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^error|Finished" && cargo ...
+US-010 is complete. Summary:
+
+## Implementation
+
+Added `t21_solver_friction_slide_stops_at_expected_distance` to `avbd-solver/src/solver.rs` — a headless test of a unit cube (density 1, initial velocity (5, 0, 0)) sliding on a fixed 100×1×100 ground at friction coefficients μ ∈ {0.1, 0.3, 0.5, 0.8}. Both ground and block get friction μ so the solver's effective friction `sqrt(μA·μB)` is exactly μ, and the solver runs 600 steps (10 s; the slowest slide needs 5 s to stop).
+
+**Assertions (all acceptance criteria):**
+- **Stops at the friction-model distance**: final x vs analytic d = v₀²/(2μg) within 5% relative tolerance — measured deviations are 0.33%, 1.28%, 2.38%, 2.93%
+- **Comes to rest**: final linear and angular velocity < 1e-3 (measured ~1e-5)
+- **Distance decreases as μ increases**: strictly decreasing (12.46 > 4.11 > 2.44 > 1.52)
+- **Sanity**: ground fixed, all state finite, no lift-off, no tipping, no sideways drift, no fall-through
+
+**Key finding (verified by measuring trajectories first):** at μ = 1.0 the friction torque at the contact face tips the block — it lifts off the ground and lands ~20% short of the analytic distance. The flat-slide regime (μ ≤ 0.8) is where the model holds to within ~3%, so the consistency check is restricted there and this is documented in the test and in the progress log.
+
+**Validation:**
+- `cargo build --workspace`: clean (only pre-existing `rayon`/`criterion` unused-dep warnings)
+- `cargo test --workspace`: **127 passing, 0 failed** (121 solver + 6 bevy; baseline was 126, no existing tests touched)
+- No git commits made; documented learnings (friction-torque tipping regime, solver dissipation, margin-level rest penetration, t21 prefix choice) plus a reusable codebase pattern in `.ralph-tui/progress.md`
+
+<promise>COMPLETE</promise>

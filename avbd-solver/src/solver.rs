@@ -862,4 +862,118 @@ mod tests {
         assert!(b[10].position.y > 9.5, "top block collapsed: {:?}", b[10].position);
         assert!(b[10].position.y < 15.0, "top block flew away: {:?}", b[10].position);
     }
+
+    /// US-011: headless ball-on-chain-mail test (paper Fig. 12).
+    ///
+    /// A flat "chain-mail" lattice of boxes on a fixed ground, with a ball
+    /// (a cube, since this solver only has box bodies) dropped onto the
+    /// centre of the lattice. The ball straddles the four boxes at the lattice
+    /// centre, so it lands on multiple boxes at once — a good stress test for
+    /// contact robustness.
+    ///
+    /// Layout (Y-up):
+    ///   - fixed (mass 0) 100x1x100 ground at the origin (top face y = 0.5);
+    ///   - 5x5 grid of unit cubes (density 1, friction 0.5) with 1.1 spacing
+    ///     (0.1 gap between boxes), centred at y = 1.0 so they rest on the
+    ///     ground, spanning x, z in {-2.2, -1.1, 0, 1.1, 2.2};
+    ///   - ball: a 1.2 cube (density 1, friction 0.5) dropped from rest at
+    ///     (0.55, 4.0, 0.55) — the centre of the four boxes at the lattice
+    ///     centre, so its 1.2x1.2 footprint overlaps each of those four boxes.
+    ///
+    /// Verifies that the contact solver keeps the lattice intact (no box is
+    /// knocked out of its lattice position or tipped over) while the ball
+    /// falls onto and comes to rest on top of the chain mail.
+    #[test]
+    fn t22_solver_ball_on_chain_mail_stays_intact() {
+        const GRID: i32 = 5;
+        const SPACING: f32 = 1.1;
+        const BOX_Y: f32 = 1.0;
+        const BALL_HALF: f32 = 0.6; // ball size 1.2
+
+        let ground = RigidBody::new(Vec3::new(100.0, 1.0, 100.0), 0.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let mut bodies = vec![ground];
+        // Record each box's initial lattice position for the "stays intact" check.
+        let mut box_initial = Vec::new();
+        for i in 0..GRID {
+            for j in 0..GRID {
+                let x = (i as f32 - (GRID as f32 - 1.0) / 2.0) * SPACING;
+                let z = (j as f32 - (GRID as f32 - 1.0) / 2.0) * SPACING;
+                box_initial.push(Vec3::new(x, BOX_Y, z));
+                bodies.push(RigidBody::new(
+                    Vec3::new(1.0, 1.0, 1.0),
+                    1.0,
+                    0.5,
+                    Vec3::new(x, BOX_Y, z),
+                    Vec3::ZERO,
+                ));
+            }
+        }
+        // The ball is the last body.
+        let ball_index = bodies.len();
+        bodies.push(RigidBody::new(
+            Vec3::new(1.2, 1.2, 1.2),
+            1.0,
+            0.5,
+            Vec3::new(0.55, 4.0, 0.55),
+            Vec3::ZERO,
+        ));
+        let mut solver = Solver::new(bodies, vec![]);
+        const STEPS: usize = 600; // 10 s at 60 Hz; the ball lands in ~0.6 s and rests well before then.
+
+        for step in 0..STEPS {
+            solver.step();
+            // All positions and velocities stay finite (no NaN/Inf blow-up).
+            for (i, body) in solver.bodies.iter().enumerate() {
+                assert!(body.position.is_finite(),
+                    "step {}: body {} position not finite: {:?}", step, i, body.position);
+                assert!(body.velocity.is_finite(),
+                    "step {}: body {} velocity not finite: {:?}", step, i, body.velocity);
+            }
+        }
+
+        let b = &solver.bodies;
+        let ball = &b[ball_index];
+
+        // The ground never moves (it is fixed).
+        assert!(b[0].position.abs_diff_eq(Vec3::ZERO, 1e-9), "ground moved: {:?}", b[0].position);
+
+        // All orientations and angular velocities are finite as well.
+        for (i, body) in b.iter().enumerate() {
+            assert!(body.orientation.is_finite(),
+                "body {} orientation not finite: {:?}", i, body.orientation);
+            assert!(body.angular_velocity.is_finite(),
+                "body {} angular velocity not finite: {:?}", i, body.angular_velocity);
+        }
+
+        // The chain mail stays intact: every box remains in its lattice
+        // position (no sideways drift, no collapse, no tipping).
+        for (k, initial) in box_initial.iter().enumerate() {
+            let cube = &b[1 + k];
+            assert!((cube.position.x - initial.x).abs() < 0.05,
+                "box {} drifted off its lattice position (x): {:?} expected x = {}", k, cube.position.x, initial.x);
+            assert!((cube.position.z - initial.z).abs() < 0.05,
+                "box {} drifted off its lattice position (z): {:?} expected z = {}", k, cube.position.z, initial.z);
+            // The box stays at its lattice height: it did not collapse down or
+            // get pushed above its starting height.
+            assert!(cube.position.y > 0.95 && cube.position.y < 1.05,
+                "box {} left its lattice height: {:?}", k, cube.position.y);
+            // The box did not tip over.
+            assert!((cube.orientation - Quat::IDENTITY).length() < 0.01,
+                "box {} tipped over: {:?}", k, cube.orientation);
+        }
+
+        // The ball came to rest on top of the chain mail. The lattice top face
+        // is at y = 1.5; with the ball's half-height (0.6) and the collision
+        // margin (~0.01) the ball's centre rests at ~2.08. The band below
+        // covers that rest height while excluding both a fall-through (ball on
+        // the ground, centre ~1.1) and a fly-away.
+        assert!(ball.position.y > 2.0 && ball.position.y < 2.15,
+            "ball did not come to rest on top of the chain mail: y = {}", ball.position.y);
+        // The ball landed in the centre of the lattice, not off to one side.
+        assert!((ball.position.x - 0.55).abs() < 0.05, "ball drifted sideways: {:?}", ball.position);
+        assert!((ball.position.z - 0.55).abs() < 0.05, "ball drifted sideways: {:?}", ball.position);
+        // The ball is at rest.
+        assert!(ball.velocity.length() < 1e-3, "ball still moving: velocity = {:?}", ball.velocity);
+        assert!(ball.angular_velocity.length() < 1e-3, "ball still rotating: angular velocity = {:?}", ball.angular_velocity);
+    }
 }

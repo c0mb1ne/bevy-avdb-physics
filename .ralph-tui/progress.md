@@ -18,6 +18,7 @@ after each iteration and it's included in prompts for context.
 - **Card-tower scene comes from the C++ `sceneStack` (`scenes.h`)** — fixed ground `{100, 100, 1}` (density 0), 10 unit cubes (density 1, friction 0.5) at `(0, 0, i * 1.5 + 1.0)` in Z-up — note the **0.5 gap between blocks**. Ported to Y-up: ground size `(100, 1, 100)`, block i at `(0, i * 1.5 + 1.0, 0)`. A stack with gaps *settles* — each block falls by exactly the total gap below it (0.5·i) — so "stays near initial positions" must be asserted as a per-block band (`[initial_y − 0.5·i − 0.5, initial_y + 0.5]`), not a small absolute tolerance.
 - **Stack stability assertions** — for a settled block stack: (1) vertical order preserved (`y[i] > y[i−1]` — no pass-through); (2) bounded penetration = adjacent gap > 0.9 for unit cubes (penetration < 0.1, consistent with the 0.01 COLLISION_MARGIN dead zone where the contact force only acts past the margin); (3) bottom block above the ground top face minus the penetration tolerance; (4) no sideways drift (`|x|`, `|z| < 0.1`); (5) top block bounded both above (no fly-away) and below (no collapse). All verified empirically before asserting — the measured equilibrium gap is ~0.988, i.e. right at the margin.
 - **Friction-slide verification (`avbd-solver/src/solver.rs`)** — a block sliding on a ground under Coulomb friction decelerates at μ·g and stops at d = v0²/(2·μ·g) (paper Fig. 11). The solver's effective friction is `sqrt(mu_a * mu_b)`, so set both bodies' friction to μ to make the effective coefficient exactly μ. Measured (unit cube, v0 = 5, g = 10): stopping distances match the analytic value to within 0.3%–2.9% for μ ≤ 0.8, but at μ = 1.0 the friction torque at the contact face tips the block (it lifts off the ground and lands short — 20% off), so model-consistency checks must restrict to the flat-slide regime (μ ≤ 0.8) and use a ~5% relative tolerance. The resting block sits at y = 1.0 − 0.01 (penetration exactly at COLLISION_MARGIN), with final velocity ~1e-5.
+- **Chain-mail lattice scene (`avbd-solver/src/solver.rs`)** — the C++ reference has *no* chain-mail scene (its `scenes.h` only has Empty, Ground, Friction, Pyramid, Rope, Heavy Rope, Spring, Spring Ratio, Stack, Stack Ratio, Soft Body, Bridge, Breakable), so design the scene from the acceptance criteria. A 5×5 grid of unit cubes (density 1, friction 0.5) at 1.1 spacing (0.1 gaps) on y = 1.0 over a fixed ground; the "ball" is a 1.2 cube (no sphere body exists — `RigidBody` is box-only) dropped from rest at (0.55, 4.0, 0.55), which straddles the four central boxes symmetrically (0.55 overlap per box) — a good multi-contact stress test. Measured equilibrium: ball rest centre (0.550, 2.080, 0.550) ≈ lattice top (1.5) + half-height (0.6) − COLLISION_MARGIN (0.01) = 2.09; all 25 boxes stay within ~1e-4 of their lattice positions with orientation ~identity; final ball velocity ~1e-5. Use band assertions (~0.05), not tight tolerances.
 
 ---
 
@@ -181,3 +182,28 @@ after each iteration and it's included in prompts for context.
 - `cargo test --workspace`: 121 solver + 6 bevy = 127 passing, 0 failed (baseline was 120 + 6 = 126; the 1 new test passes).
 - No git commits made (engine commits automatically).
 
+
+## 2026-12-05 - US-011
+
+### What was implemented
+- Added `t22_solver_ball_on_chain_mail_stays_intact` to `avbd-solver/src/solver.rs`: a headless test of a ball dropped onto a chain-mail lattice of boxes, verifying the lattice stays intact while the ball comes to rest on top (paper Fig. 12).
+- Scenario: fixed (mass 0) 100×1×100 ground at the origin (top face y = 0.5); a 5×5 grid of unit cubes (density 1, friction 0.5) at 1.1 spacing (0.1 gaps between boxes), centred at y = 1.0 so they rest on the ground; the ball is a 1.2 cube (density 1, friction 0.5 — no sphere body exists in this solver) dropped from rest at (0.55, 4.0, 0.55), straddling the four central boxes.
+- Assertions cover all acceptance criteria:
+  - **Lattice stays intact**: every box remains within 0.05 of its lattice position in x/z (measured drift ~1e-4), stays at its lattice height y ∈ [0.95, 1.05] (no collapse, no lift-off), and orientation within 0.01 of identity (no tipping).
+  - **Ball comes to rest on top**: centre y ∈ (2.0, 2.15) — measured 2.08, which matches lattice top (1.5) + half-height (0.6) − COLLISION_MARGIN (0.01) ≈ 2.09, and excludes both fall-through (ball on the ground, centre ~1.1) and fly-away; x/z within 0.05 of the drop point (no sideways drift); final velocity and angular velocity < 1e-3 (measured ~1e-5).
+  - **State stays finite**: all positions and velocities finite at every step (600 steps at 60 Hz); orientations and angular velocities finite at the end; ground never moves.
+
+### Files changed
+- `avbd-solver/src/solver.rs` — new `t22_solver_ball_on_chain_mail_stays_intact` test (appended to the existing `mod tests`; no other changes).
+- `.ralph-tui/progress.md` — this section + one new codebase pattern.
+
+### Learnings:
+- **The C++ reference has no chain-mail scene** — the main-branch `scenes.h` only contains Empty, Ground, Dynamic Friction, Static Friction, Pyramid, Rope, Heavy Rope, Spring, Spring Ratio, Stack, Stack Ratio, Soft Body, Bridge, Breakable; the paper itself is not on arXiv. The scene was therefore designed from the acceptance criteria, not ported.
+- **The "ball" must be a cube** — `RigidBody` only supports box geometry. A 1.2 cube at (0.55, 0.55) over a 1.1-spaced grid straddles the four central boxes symmetrically (0.55 overlap on each), which makes it a genuine multi-contact stress test rather than a simple single-support rest.
+- **Measured equilibrium matches the margin-based prediction**: ball rest centre 2.0798 vs expected 1.5 + 0.6 − 0.01 = 2.09; box drift ~1e-4; final ball velocity ~1e-5. Band assertions (~0.05) are comfortably safe; tight tolerances would be brittle.
+- **Gotchas hit again**: `box` is a reserved keyword (use `cube` as a variable name), and `abs_diff_eq` is a glam `Vec3`/`Mat3` method — scalar comparisons must be `(a - b).abs() < eps` (the established pattern in this file).
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 122 solver + 6 bevy = 128 passing, 0 failed (baseline was 121 + 6 = 127; the 1 new test passes).
+- No git commits made (engine commits automatically).
