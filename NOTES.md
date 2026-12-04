@@ -21,7 +21,7 @@
 - t09 done: t09_* in maths.rs (rotate/conjugate/normalize match glam). This session added
   t09_conjugate_double_inverts + t09_rotate_unit_quat_preserves_length and fixed prior t10 body.rs
   build breaks (f32 annotation for E0689 ambiguous literal; unit-cube moment 1/12 -> 1/6 to match
-  C++ rigid.cpp). cargo build + cargo test green (30 solver + 3 bevy); app ran 20s without crash (exit 124).
+  C++ rigid.cpp). Re-verified post-restart: cargo build + cargo test green (63 solver + 3 bevy); app ran 20s without crash (exit 124).
 - t10 done: avbd-solver/src/body.rs — `RigidBody` struct + `RigidBody::new`, ported from rigid.h/rigid.cpp.
   Fields: position, orientation, initial_lin/ang, inertial_lin/ang, velocity, angular_velocity,
   prev_velocity_lin, size, mass, moment, friction, radius.
@@ -30,11 +30,11 @@
   C++ pointer fields (solver/forces/next) omitted — the Rust solver owns bodies in a Vec.
   5 t10_ tests (mass, moment of inertia, radius, initial state, zero-velocity default).
   cargo build + cargo test green (30 solver + 3 bevy); app ran 25s without crash (RTX 3080, Vulkan).
-- t11 done: box moment of inertia. Extracted `box_moment_of_inertia(size, mass) -> Vec3`
-  from RigidBody::new (Ix=(y^2+z^2)/12*m, Iy=(x^2+z^2)/12*m, Iz=(x^2+y^2)/12*m — C++ rigid.cpp mapping).
-  Added 7 t11_ tests: Ix/Iy/Iz formulas, unit cube (1/6), density scaling, axis assignment on elongated
-  box, helper-vs-constructor consistency. cargo build + cargo test green (37 solver + 3 bevy);
-  app ran 20s without crash (exit 124, RTX 3080 Vulkan). Next: t12 (Force trait).
+- t11 done (re-verified after server restart): box moment of inertia. `box_moment_of_inertia(size, mass) -> Vec3`
+  extracted from RigidBody::new (Ix=(y^2+z^2)/12*m, Iy=(x^2+z^2)/12*m, Iz=(x^2+y^2)/12*m — C++ rigid.cpp mapping).
+  7 t11_ tests (Ix/Iy/Iz formulas, unit cube 1/6, density scaling, elongated-box axis assignment,
+  helper-vs-constructor consistency) all pass. cargo build + cargo test green (63 solver + 3 bevy);
+  app ran 20s without crash (exit 124, RTX 3080 Vulkan). Uncommitted in-flight: force.rs `Force: Send + Sync`.
 - t12 done: avbd-solver/src/force.rs — `Force` trait (`initialize`, `update_primal`,
   `update_dual`), ported from the C++ `Force` struct (solver.h). Decisions:
   * Forces store body INDICES (usize), not `&RigidBody` — a force cannot hold a ref into the

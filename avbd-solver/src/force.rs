@@ -68,7 +68,11 @@ pub struct SolverParams {
 /// Concrete forces (spring, joint, manifold, ...) implement this trait. They
 /// store the indices of the bodies they act on, and the solver drives them via
 /// the three methods below.
-pub trait Force {
+///
+/// `Send + Sync` so the solver's `Vec<Box<dyn Force>>` (and the `Solver` that
+/// owns it) can be shared across threads — which is what lets the Bevy app store
+/// the whole solver as a resource.
+pub trait Force: Send + Sync {
     /// Initialize the force for this timestep.
     ///
     /// Called once per step, before the iteration loop. Allows the force to
