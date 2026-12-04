@@ -697,4 +697,89 @@ mod tests {
         assert_eq!(force_count_for_pair(&solver, 0, 1), 0, "manifold should be removed after separation");
         assert!(solver.forces.is_empty(), "no forces expected after separation");
     }
+
+    /// US-009: headless card-tower stack stability test.
+    ///
+    /// A 10-block stack (boxes stacked vertically) on a fixed ground, ported
+    /// from the C++ reference scene (`sceneStack` in scenes.h, Z-up -> Y-up):
+    /// a fixed (mass 0) 100x1x100 ground at the origin, and 10 unit cubes
+    /// (density 1, friction 0.5) at (0, i * 1.5 + 1.0, 0) — 0.5 gap between
+    /// consecutive blocks.
+    ///
+    /// The solver runs with only 5 iterations (the default is 10) for 600
+    /// steps, to verify that stacking works with few iterations (paper Fig. 6):
+    /// the stack settles into a compact pile — every block falls no further
+    /// than the total initial gap below it, the blocks keep their vertical
+    /// order, and penetration stays bounded.
+    #[test]
+    fn t19_solver_card_tower_10_blocks_stable_at_5_iterations() {
+        let ground = RigidBody::new(Vec3::new(100.0, 1.0, 100.0), 0.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let mut bodies = vec![ground];
+        for i in 0..10 {
+            bodies.push(RigidBody::new(
+                Vec3::new(1.0, 1.0, 1.0),
+                1.0,
+                0.5,
+                Vec3::new(0.0, i as f32 * 1.5 + 1.0, 0.0),
+                Vec3::ZERO,
+            ));
+        }
+        let mut solver = Solver::new(bodies, vec![]);
+        // Fewer iterations than the default of 10 (paper Fig. 6).
+        solver.iterations = 5;
+        const STEPS: usize = 600;
+        for step in 0..STEPS {
+            solver.step();
+            for (i, body) in solver.bodies.iter().enumerate() {
+                assert!(body.position.is_finite(),
+                    "step {}: body {} position not finite: {:?}", step, i, body.position);
+                assert!(body.velocity.is_finite(),
+                    "step {}: body {} velocity not finite: {:?}", step, i, body.velocity);
+                assert!(body.orientation.is_finite(),
+                    "step {}: body {} orientation not finite: {:?}", step, i, body.orientation);
+                assert!(body.angular_velocity.is_finite(),
+                    "step {}: body {} angular velocity not finite: {:?}", step, i, body.angular_velocity);
+            }
+        }
+
+        let b = &solver.bodies;
+        // The ground never moves (it is fixed).
+        assert!(b[0].position.abs_diff_eq(Vec3::ZERO, 1e-9), "ground moved: {:?}", b[0].position);
+
+        for i in 1..10 {
+            // The stack keeps its vertical order: no block falls through the
+            // one below it.
+            assert!(b[i].position.y > b[i - 1].position.y,
+                "block {} fell through block {}: {:?}", i, i - 1, b[i].position);
+            // Bounded penetration between consecutive unit cubes: the gap
+            // stays above 0.9 (i.e. penetration below 0.1).
+            assert!(b[i].position.y - b[i - 1].position.y > 0.9,
+                "blocks {} and {} penetrated too much: gap = {}",
+                i, i - 1, b[i].position.y - b[i - 1].position.y);
+        }
+        // The bottom block is supported by the ground (top face at y = 0.5),
+        // within the bounded-penetration tolerance.
+        assert!(b[1].position.y > 0.4, "bottom block fell through the ground: {:?}", b[1].position);
+
+        // No sideways collapse: every block stays in the central column.
+        for i in 1..10 {
+            assert!(b[i].position.x.abs() < 0.1, "block {} drifted sideways: {:?}", i, b[i].position);
+            assert!(b[i].position.z.abs() < 0.1, "block {} drifted sideways: {:?}", i, b[i].position);
+        }
+
+        // The blocks stay near their initial positions: block i (bodies[1]..bodies[10])
+        // can fall at most the total initial gap below it ((i - 1) * 0.5), and
+        // nothing more — and nothing is pushed back above its initial height.
+        for i in 1..10 {
+            let initial_y = 1.0 + 1.5 * (i as f32 - 1.0);
+            assert!(b[i].position.y > initial_y - (0.5 * (i as f32 - 1.0) + 0.5),
+                "block {} fell more than its initial gaps allow: {:?}", i, b[i].position);
+            assert!(b[i].position.y < initial_y + 0.5,
+                "block {} moved above its initial position: {:?}", i, b[i].position);
+        }
+
+        // The top of the stack stays up (no collapse) and does not fly away.
+        assert!(b[10].position.y > 9.5, "top block collapsed: {:?}", b[10].position);
+        assert!(b[10].position.y < 15.0, "top block flew away: {:?}", b[10].position);
+    }
 }

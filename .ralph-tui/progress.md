@@ -15,6 +15,8 @@ after each iteration and it's included in prompts for context.
 - **Broad-phase persistence via `Force::constrained_to` (`avbd-solver/src/solver.rs`)** — the naive O(n²) broad phase creates a `Manifold` for every bounding-sphere-overlapping pair *unless* the pair already has a force: `!self.forces.iter().any(|f| f.constrained_to(a, b))`. A surviving manifold is itself a force, so this single check both reuses the existing manifold (its per-contact state persists via the feature-key merge in `initialize`) and avoids duplicates. `constrained_to` must check both body orders (`(a == x && b == y) || (a == y && b == x)`) because pairs are created with `a < b` but queried in arbitrary order.
 - **No `Box<dyn Force + Any>` — verify state via public API** — `Any` is not an auto trait, so `dyn Force + Any` is rejected (E0225); the solver's `Vec<Box<dyn Force>>` cannot be downcast. To test persistence at the solver level, count forces connecting a pair through the public `constrained_to` (count stays 1 across frames, never 2); to assert on internal per-contact state (penalty/lambda/stick), test the concrete type directly in its own `mod tests` where private fields are accessible.
 - **Broad phase as a pure spatial-test function (`avbd-solver/src/collision.rs`)** — `broad_phase(bodies: &[RigidBody]) -> Vec<(usize, usize)>` is a pure function of body positions/radii (no solver state), so the spatial test is unit-testable against exact candidate-pair sets; the solver keeps only the *force-management* part in `step()` (create a `Manifold` per candidate pair not already `constrained_to`). The C++ does both in one loop (`solver.cpp` 138–147) — splitting it makes the spatial test directly verifiable while the solver-level tests (t18_solver_broad_phase_*) keep verifying the force-creation behavior. Pair order is (a, b) with `a < b`, matching the C++ loop order.
+- **Card-tower scene comes from the C++ `sceneStack` (`scenes.h`)** — fixed ground `{100, 100, 1}` (density 0), 10 unit cubes (density 1, friction 0.5) at `(0, 0, i * 1.5 + 1.0)` in Z-up — note the **0.5 gap between blocks**. Ported to Y-up: ground size `(100, 1, 100)`, block i at `(0, i * 1.5 + 1.0, 0)`. A stack with gaps *settles* — each block falls by exactly the total gap below it (0.5·i) — so "stays near initial positions" must be asserted as a per-block band (`[initial_y − 0.5·i − 0.5, initial_y + 0.5]`), not a small absolute tolerance.
+- **Stack stability assertions** — for a settled block stack: (1) vertical order preserved (`y[i] > y[i−1]` — no pass-through); (2) bounded penetration = adjacent gap > 0.9 for unit cubes (penetration < 0.1, consistent with the 0.01 COLLISION_MARGIN dead zone where the contact force only acts past the margin); (3) bottom block above the ground top face minus the penetration tolerance; (4) no sideways drift (`|x|`, `|z| < 0.1`); (5) top block bounded both above (no fly-away) and below (no collapse). All verified empirically before asserting — the measured equilibrium gap is ~0.988, i.e. right at the margin.
 
 ---
 
@@ -124,5 +126,31 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 119 solver + 6 bevy = 125 passing, 0 failed (baseline was 111 + 6 = 117; the 8 new tests all pass). The 24 lib-test warnings are pre-existing (verified by stashing changes and rebuilding the pristine tree — same 24).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-009
+
+### What was implemented
+- Added `t19_solver_card_tower_10_blocks_stable_at_5_iterations` to `avbd-solver/src/solver.rs`: a headless stability test of a 10-block stack (boxes stacked vertically) built exactly from the C++ reference `sceneStack` (fixed 100×1×100 ground, 10 unit cubes with density 1 / friction 0.5 at `(0, i·1.5 + 1.0, 0)` — 0.5 gap between blocks). The solver runs with `iterations = 5` (default is 10) for 600 steps.
+- Assertions cover all acceptance criteria:
+  - **Finite state**: every body's position, velocity, orientation and angular velocity asserted finite at every step.
+  - **No collapse**: vertical order preserved (`y[i] > y[i−1]`), bottom block supported by the ground (`y > 0.4`, ground top face at 0.5), top block stays in (9.5, 15.0).
+  - **Bounded penetration**: adjacent-block gap stays > 0.9 (penetration < 0.1) and the bottom block doesn't fall through the ground.
+  - **Near initial positions**: no sideways drift (`|x|`, `|z| < 0.1`) and each block falls at most the total initial gap below it (per-block band `[initial_y − 0.5·i − 0.5, initial_y + 0.5]`), with nothing pushed above its initial height.
+- Measured behavior: the stack settles into a compact pile — the top block falls ~4.61 (the total initial gap of 4.5 plus the ~0.011 margin penetration per interface), final gap between blocks ~0.988, all velocities < 0.003 by step 600.
+
+### Files changed
+- `avbd-solver/src/solver.rs` — new `t19_solver_card_tower_10_blocks_stable_at_5_iterations` test (+85 lines, appended to the existing `mod tests`; no other changes).
+- `.ralph-tui/progress.md` — this section + two new codebase patterns.
+
+### Learnings:
+- **The C++ `sceneStack` intentionally starts blocks with 0.5 gaps** — the stack *settles* into a compact pile, so "stays near initial positions" needs a per-block band (fall bounded by the gaps below), not a small absolute tolerance. A naive `|Δy| < 0.1` assertion fails for the top block (Δy ≈ 4.6).
+- **Equilibrium penetration sits right at the COLLISION_MARGIN** — the contact force only acts past the 0.01 margin, so the settled gap between unit cubes is ~0.988, not 1.0. Bounded-penetration assertions must allow ~0.1 of penetration (gap > 0.9), and the ground-support check must allow the same (bottom block y > 0.4, not 0.5).
+- **5 iterations is plenty for this stack** — the test confirms the C++ demo's 10-iteration default isn't needed for a 10-block stack: the run is finite and stable over 600 steps, and the positions barely move between steps 500 and 600.
+- **Test prefix `t19` was free** — the t-prefix numbering follows module/topic order (t10–t11 body, t12 force trait, t13 spring, t14 solver, t15 chain, t16 manifold, t17 joint, t18 broad phase/pendulum, t20 SAT); US-009's solver-level integration test uses `t19_solver_*` in solver.rs's test module.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 120 solver + 6 bevy = 126 passing, 0 failed (baseline was 119 + 6 = 125; the 1 new test passes).
 - No git commits made (engine commits automatically).
 

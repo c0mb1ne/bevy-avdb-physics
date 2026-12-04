@@ -1,0 +1,111 @@
+# Iteration 4 Log
+
+## Metadata
+
+- **Task ID**: US-008
+- **Task Title**: Implement naive O(n²) broad phase
+- **Description**: As a developer, I want a naive O(n²) broad phase using radius overlap (as in the C++ demo), so that I can find candidate contact pairs before narrow-phase testing.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T21:30:48.687Z
+- **Ended At**: 2026-12-04T21:37:29.269Z
+- **Duration**: 6m 40s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[glob][0m pattern: [96m**/*.rs[0m
+The progress log suggests US-026 already wired a broad phase into `Solver::step()`. Let me examine the current state of the code to see what actually exists.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ git -C /home/combine/agent/physics status && git -C /home/combine/agent/physics log --oneline -15
+Now I understand the current state. US-026 implemented the broad phase **inline** in `Solver::step()`, but US-008 is asking for a **broad phase function that returns candidate pairs** (with its own unit tests for the pair set). Let me check the PRD and related files.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ grep -n "US-008" /home/combine/agent/physics/tasks/prd.json | head
+Let me look at the PRD details for US-008 and check if the C++ reference is available locally.
+
+[94m[shell][0m $ python3 -c " import json with open('/home/combine/agent/physics/tasks/prd.json') as f:     prd = jso...
+[94m[shell][0m $ find / -maxdepth 4 -name "solver.cpp" -not -path "*/proc/*" 2>/dev/null | head
+[94m[grep][0m [95m/tmp/opencode/solver.cpp[0m pattern: [96mradius|constrainedTo|Manifold|broad|BroadPhase|collide[0m
+[94m[shell][0m $ python3 -c " import json with open('/home/combine/agent/physics/tasks/prd.json') as f:     prd = jso...
+[94m[read][0m [95m/tmp/opencode/solver.cpp[0m
+[94m[shell][0m $ ls /tmp/opencode/ && grep -rn "constrainedTo" /tmp/opencode/*.cpp /tmp/opencode/*.h 2>/dev/null | he...
+Now I have the full picture. Let me check `lib.rs` and see the test-numbering convention (t17 is missing from what I've seen so far).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t1[0-9]_[0m
+Let me check `collision.rs` and `PLAN.md` to see where the broad phase was planned to live.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ grep -n -i "broad" /home/combine/agent/physics/PLAN.md /home/combine/agent/physics/NOTES.md /home/co...
+The plan and the documentation in `lib.rs` state that the broad phase should be placed in `collision.rs` ("`collision` — OBB-OBB SAT narrow phase, broad phase"), but US-026 implemented it inline within `solver.rs`. US-008 is asking for a standalone, testable broad phase function. I'll add it to `collision.rs` and rewire `Solver::step()` to call it. Let me check the test module in `collision.rs` to match the style.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ grep -n "mod tests\|fn t20\|fn make_test_body\|fn cube\|RigidBody::new" /home/combine/agent/physics/...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+I now have the full picture. Let me check the beads status, then implement.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && (bd list 2>&1 | head -30 || true)
+[94m[shell][0m $ bd show physics-ul1 2>&1 | head -20
+Beads only contains the epic, and there are no child story beads to claim (stories are tracked in the PRD via ralph-tui). Now I'll proceed with the implementation.
+
+**Step 1**: Add the `broad_phase` function to `collision.rs` (per PLAN.md/lib.rs, the broad phase belongs here, next to the narrow phase):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+**Step 2**: Add the unit tests in the `tests` module of `collision.rs` (inserted before the `t20_*` tests to keep numeric order):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+**Step 4**: Build and run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -15
+Build passes (only the pre-existing `rayon` warning). Now the tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -30
+A compile error in the test build. Let me see the full error:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -B 5 -A 30 "^error" | head -60
+Bug in my test — `big` is moved into the first vec. Let me fix it by constructing the box fresh each time:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+Let me verify the `unused_mut` warning at solver.rs:293 is pre-existing (not from my change):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/solver.rs | head -60
+My diff is clean. Let me confirm the 24 warnings are pre-existing by testing against the pristine tree:
+
+[94m[shell][0m $ git stash pop -q && echo "--- restored ---" && git status --short
+Confirmed — all 24 warnings pre-exist on the pristine tree. Now run the full test suite with my changes:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^(test |error|warning: unus...
+All the new broad-phase tests pass. Let me see the final summary counts:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result:|Running|error"
+All green: **119 solver tests + 6 bevy tests passing, 0 failing** (8 new broad-phase tests added). Next, I'll update `.ralph-tui/progress.md` with the pattern and the US-008 entry:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final verification — full build + test, and review the complete diff:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "error|Finished" && cargo t...
+All acceptance criteria are met. Summary of the work:
+
+## US-008: Naive O(n²) broad phase — complete
+
+**What was done:**
+1. **`avbd-solver/src/collision.rs`** — Added `pub fn broad_phase(bodies: &[RigidBody]) -> Vec<(usize, usize)>`, a pure spatial-test function that returns every pair `(a, b)` with `a < b` whose bounding spheres overlap, using exactly the C++ test (`solver.cpp` lines 138–147): `dot(dp, dp) <= r * r` with `r = radius_a + radius_b`. Placed here per PLAN.md/lib.rs ("`collision` — OBB-OBB SAT narrow phase, broad phase").
+2. **`avbd-solver/src/solver.rs`** — `Solver::step()` now calls `broad_phase(&self.bodies)` as step 1 (before the force-initialization loop that runs the narrow phase via `Manifold::initialize` → `collide`) and creates a `Manifold` for each candidate pair not already `constrained_to`. Behavior is identical to the US-026 inline version — only the spatial test moved into a testable function.
+3. **8 new unit tests** (`t18_broad_phase_*`) verifying exact candidate-pair sets: overlapping pair, non-overlapping pair, mixed 3-body configuration, all-close triangle (pair order), exact-radius-touch boundary (the `<=` semantics), just-outside boundary, mixed body sizes (10×1×1 box + unit cube), and empty/single-body inputs.
+4. **`.ralph-tui/progress.md`** — appended the US-008 section and added a "broad phase as pure spatial-test function" entry to the Codebase Patterns section.
+
+**Validation:**
+- `cargo build --workspace`: passes (only the pre-existing `rayon`/`criterion` unused-dep warnings)
+- `cargo test --workspace`: **119 solver + 6 bevy = 125 passing, 0 failed** (baseline was 117; the 8 new tests all pass, nothing deleted or weakened). The 24 lib-test warnings were verified pre-existing by rebuilding the pristine tree.
+- No git commits made.
+
+Note: beads contains only the `physics-ul1` epic (no child story beads for US-008), so there was nothing to claim/close there.
+
+<promise>COMPLETE</promise>
