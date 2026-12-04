@@ -698,6 +698,86 @@ mod tests {
         assert!(solver.forces.is_empty(), "no forces expected after separation");
     }
 
+    /// US-010: headless friction-slide test.
+    ///
+    /// A block with an initial velocity slides on a fixed ground plane. Under
+    /// Coulomb friction with coefficient `mu` the block decelerates at `mu * g`
+    /// and stops after the distance `v0^2 / (2 * mu * g)` (paper Fig. 11).
+    ///
+    /// The solver's effective friction between two bodies is `sqrt(mu_a * mu_b)`,
+    /// so both the ground and the block are given the same coefficient `mu`,
+    /// making the effective coefficient exactly `mu`. The block is a unit cube
+    /// (density 1) with initial velocity 5.0 along x, resting on a fixed (mass 0)
+    /// 100x1x100 ground at the origin.
+    ///
+    /// For the coefficients probed (mu <= 0.8) the block slides flat (no tip or
+    /// lift-off) and the measured stopping distance agrees with the analytic
+    /// value to within ~3% (measured: 0.33%, 1.28%, 2.38%, 2.93%); a 5%
+    /// relative tolerance is used. At mu = 1.0 the friction-induced torque
+    /// visibly tips the block (it lifts off the ground and lands short of the
+    /// analytic distance), so it is excluded from the model-consistency check.
+    #[test]
+    fn t21_solver_friction_slide_stops_at_expected_distance() {
+        const V0: f32 = 5.0;
+        const MU_VALUES: [f32; 4] = [0.1, 0.3, 0.5, 0.8];
+        const STEPS: usize = 600; // 10 s at 60 Hz; the slowest slide (mu = 0.1)
+        // takes v0 / (mu * g) = 5 s to stop, so every run is well into rest.
+
+        let mut stopping_distances = Vec::new();
+        for &mu in &MU_VALUES {
+            let ground = RigidBody::new(Vec3::new(100.0, 1.0, 100.0), 0.0, mu, Vec3::ZERO, Vec3::ZERO);
+            let block = RigidBody::new(
+                Vec3::new(1.0, 1.0, 1.0),
+                1.0,
+                mu,
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(V0, 0.0, 0.0),
+            );
+            let mut solver = Solver::new(vec![ground, block], vec![]);
+            let mut max_y = 0.0f32;
+            for _ in 0..STEPS {
+                solver.step();
+                max_y = max_y.max(solver.bodies[1].position.y);
+            }
+
+            let ground = &solver.bodies[0];
+            let block = &solver.bodies[1];
+
+            // The ground never moves (it is fixed).
+            assert!(ground.position.abs_diff_eq(Vec3::ZERO, 1e-9), "ground moved: {:?}", ground.position);
+
+            // All state is finite.
+            assert!(block.position.is_finite(), "position not finite: {:?}", block.position);
+            assert!(block.velocity.is_finite(), "velocity not finite: {:?}", block.velocity);
+            assert!(block.orientation.is_finite(), "orientation not finite: {:?}", block.orientation);
+            assert!(block.angular_velocity.is_finite(), "angular velocity not finite: {:?}", block.angular_velocity);
+
+            // The block came to rest.
+            assert!(block.velocity.length() < 1e-3, "block still moving: velocity = {:?}", block.velocity);
+            assert!(block.angular_velocity.length() < 1e-3, "block still rotating: angular velocity = {:?}", block.angular_velocity);
+
+            // The block stayed on the ground: no lift-off, no tipping, no sideways drift.
+            assert!(max_y < 1.05, "block lifted off the ground: max y = {}", max_y);
+            assert!(block.position.y > 0.95, "block fell through the ground: {:?}", block.position);
+            assert!((block.orientation - Quat::IDENTITY).length() < 0.01, "block tipped: {:?}", block.orientation);
+            assert!(block.position.z.abs() < 0.01, "block drifted sideways: {:?}", block.position);
+
+            // The stopping distance is consistent with the friction model:
+            // d = v0^2 / (2 * mu * g) within a 5% relative tolerance.
+            let expected = V0 * V0 / (2.0 * mu * 10.0);
+            assert!((block.position.x - expected).abs() < 0.05 * expected,
+                "mu = {}: stopping distance {} expected {}", mu, block.position.x, expected);
+
+            stopping_distances.push(block.position.x);
+        }
+
+        // The stopping distance decreases as mu increases.
+        for i in 1..stopping_distances.len() {
+            assert!(stopping_distances[i] < stopping_distances[i - 1],
+                "stopping distance did not decrease with mu: {:?}", stopping_distances);
+        }
+    }
+
     /// US-009: headless card-tower stack stability test.
     ///
     /// A 10-block stack (boxes stacked vertically) on a fixed ground, ported

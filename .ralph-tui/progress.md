@@ -17,6 +17,7 @@ after each iteration and it's included in prompts for context.
 - **Broad phase as a pure spatial-test function (`avbd-solver/src/collision.rs`)** — `broad_phase(bodies: &[RigidBody]) -> Vec<(usize, usize)>` is a pure function of body positions/radii (no solver state), so the spatial test is unit-testable against exact candidate-pair sets; the solver keeps only the *force-management* part in `step()` (create a `Manifold` per candidate pair not already `constrained_to`). The C++ does both in one loop (`solver.cpp` 138–147) — splitting it makes the spatial test directly verifiable while the solver-level tests (t18_solver_broad_phase_*) keep verifying the force-creation behavior. Pair order is (a, b) with `a < b`, matching the C++ loop order.
 - **Card-tower scene comes from the C++ `sceneStack` (`scenes.h`)** — fixed ground `{100, 100, 1}` (density 0), 10 unit cubes (density 1, friction 0.5) at `(0, 0, i * 1.5 + 1.0)` in Z-up — note the **0.5 gap between blocks**. Ported to Y-up: ground size `(100, 1, 100)`, block i at `(0, i * 1.5 + 1.0, 0)`. A stack with gaps *settles* — each block falls by exactly the total gap below it (0.5·i) — so "stays near initial positions" must be asserted as a per-block band (`[initial_y − 0.5·i − 0.5, initial_y + 0.5]`), not a small absolute tolerance.
 - **Stack stability assertions** — for a settled block stack: (1) vertical order preserved (`y[i] > y[i−1]` — no pass-through); (2) bounded penetration = adjacent gap > 0.9 for unit cubes (penetration < 0.1, consistent with the 0.01 COLLISION_MARGIN dead zone where the contact force only acts past the margin); (3) bottom block above the ground top face minus the penetration tolerance; (4) no sideways drift (`|x|`, `|z| < 0.1`); (5) top block bounded both above (no fly-away) and below (no collapse). All verified empirically before asserting — the measured equilibrium gap is ~0.988, i.e. right at the margin.
+- **Friction-slide verification (`avbd-solver/src/solver.rs`)** — a block sliding on a ground under Coulomb friction decelerates at μ·g and stops at d = v0²/(2·μ·g) (paper Fig. 11). The solver's effective friction is `sqrt(mu_a * mu_b)`, so set both bodies' friction to μ to make the effective coefficient exactly μ. Measured (unit cube, v0 = 5, g = 10): stopping distances match the analytic value to within 0.3%–2.9% for μ ≤ 0.8, but at μ = 1.0 the friction torque at the contact face tips the block (it lifts off the ground and lands short — 20% off), so model-consistency checks must restrict to the flat-slide regime (μ ≤ 0.8) and use a ~5% relative tolerance. The resting block sits at y = 1.0 − 0.01 (penetration exactly at COLLISION_MARGIN), with final velocity ~1e-5.
 
 ---
 
@@ -152,5 +153,31 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 120 solver + 6 bevy = 126 passing, 0 failed (baseline was 119 + 6 = 125; the 1 new test passes).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-010
+
+### What was implemented
+- Added `t21_solver_friction_slide_stops_at_expected_distance` to `avbd-solver/src/solver.rs`: a headless test of a block with initial velocity sliding on a ground plane at several friction coefficients, verifying the friction model (paper Fig. 11).
+- Scenario: fixed (mass 0) 100×1×100 ground at the origin and a unit cube (density 1) with initial velocity (5, 0, 0), both given friction μ so the solver's effective friction `sqrt(μA·μB)` is exactly μ. The solver runs 600 steps (10 s at 60 Hz — the slowest slide, μ = 0.1, stops after v0/(μ·g) = 5 s).
+- Assertions cover all acceptance criteria:
+  - **Consistent stopping distance**: final x-position vs the analytic d = v0²/(2·μ·g) within a 5% relative tolerance (measured deviation 0.33%–2.93% for μ ∈ {0.1, 0.3, 0.5, 0.8}).
+  - **Comes to rest**: final velocity and angular velocity < 1e-3 (measured ~1e-5).
+  - **Decreasing with μ**: the stopping distances are strictly decreasing across the μ values (12.46 > 4.11 > 2.44 > 1.52).
+  - **Sanity**: ground never moves, all state finite, no lift-off (max y < 1.05), no tipping (orientation within 0.01 of identity), no sideways drift (|z| < 0.01), block not fallen through the ground (y > 0.95).
+
+### Files changed
+- `avbd-solver/src/solver.rs` — new `t21_solver_friction_slide_stops_at_expected_distance` test (appended to the existing `mod tests`; no other changes).
+- `.ralph-tui/progress.md` — this section + one new codebase pattern.
+
+### Learnings:
+- **The friction torque matters at high μ** — friction at the bottom face exerts a torque about the center of mass, so a unit cube sliding with μ = 1.0 and v0 = 5 visibly tips: it lifts off the ground (y reaches 1.11) and lands short of the analytic distance (0.996 vs 1.25, −20%). The flat-slide regime (block stays on the ground, no tipping) holds for μ ≤ 0.8, where the stopping distance agrees with v0²/(2μg) within ~3%. Model-consistency assertions must therefore restrict to the flat-slide regime.
+- **The implicit solver is dissipative** — the measured stopping distances are always slightly *shorter* than the analytic value (0.33%–2.93% under), consistent with energy loss in the iterative contact solve. A relative tolerance (~5%) is the right form here: the absolute error grows with the distance itself (12.5 units at μ = 0.1, 1.56 at μ = 0.8).
+- **Resting penetration sits exactly at the COLLISION_MARGIN again** — after sliding, the block rests at y = 0.990 (bottom face 0.01 below the ground top face), the same equilibrium as the card tower. Resting-state assertions should expect this.
+- **Test prefix `t21`** — t20 is taken by the SAT collision tests (`t20_*` in collision.rs), so the next free number is t21; the friction-slide test is a solver-level integration test, hence the `t21_solver_*` name mirroring `t19_solver_card_tower_*`.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 121 solver + 6 bevy = 127 passing, 0 failed (baseline was 120 + 6 = 126; the 1 new test passes).
 - No git commits made (engine commits automatically).
 

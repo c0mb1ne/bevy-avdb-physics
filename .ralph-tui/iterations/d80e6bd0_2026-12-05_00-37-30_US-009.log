@@ -1,0 +1,114 @@
+# Iteration 5 Log
+
+## Metadata
+
+- **Task ID**: US-009
+- **Task Title**: Headless card-tower stack stability test
+- **Description**: As a developer, I want a headless test of a 10-block stack that stays stable with 5 iterations, so that I can verify stacking works with few iterations (paper Fig. 6).
+- **Status**: failed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T21:37:30.429Z
+- **Ended At**: 2026-12-04T21:44:46.238Z
+- **Duration**: 7m 15s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[shell][0m $ cat /home/combine/agent/physics/.ralph-tui/progress.md 2>/dev/null | head -150
+[94m[shell][0m $ ls -la /home/combine/agent/physics
+[94m[shell][0m $ cd /home/combine/agent/physics && find avbd-solver avbd-bevy -type f -name "*.rs" | head -30 && echo...
+[94m[shell][0m $ cd /home/combine/agent/physics && bd show US-009 2>/dev/null || bd show us-009 2>/dev/null || echo "...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m pattern: [96mt16_manifold_box_on_ground|box_on_ground|mod tests[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && bd ready 2>&1 | head -40
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && bd list 2>&1 | head -60
+[94m[shell][0m $ cd /home/combine/agent/physics && cat GOAL.md && echo "===== TASKS =====" && ls tasks/ && echo "====...
+[94m[grep][0m [95m/home/combine/agent/physics/tasks[0m pattern: [96mUS-009|10-block|10 block[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "US-009\|10-block\|10 block\|card tower\|Fig. 6\|Fig 6" ta...
+[94m[shell][0m $ cd /home/combine/agent/physics && sed -n '100,160p' tasks/prd-avbd-augmented-vertex-block-descent-ru...
+[94m[shell][0m $ ls /tmp/opencode 2>/dev/null
+[94m[shell][0m $ ls -la /tmp/opencode/ && grep -rn "tower\|stack\|Tower" /tmp/opencode/*.cpp /tmp/opencode/*.h 2>/dev...
+[94m[shell][0m $ cat /tmp/opencode/pendulum_run.log 2>/dev/null | head -30
+[94m[shell][0m $ cat /tmp/opencode/solver.cpp
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/main.cpp[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/scenes.cpp[0m
+[94m[websearch][0m query: [93msavant117 avbd-demo3d card tower scene source files github[0m
+[94m[webfetch][0m [96mhttps://api.github.com/repos/savant117/avbd-demo3d/git/trees/main?recursive=1[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/scenes.h[0m
+Now I have the C++ reference for the stack scene. Let me check the existing test naming conventions and which t-prefixes are used:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t[0-9]+_[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m pattern: [96mfn t16_manifold|fn t18_|fn t17_[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mt19_[0m
+`broad_phase` is used in the solver's step. The C++ reference for the card tower / stack scene is `sceneStack`:
+
+```cpp
+new Rigid(solver, {100, 100, 1}, 0.0f, 0.5f, {0, 0, 0});   // ground (Z-up)
+for (int i = 0; i < 10; i++)
+    new Rigid(solver, {1, 1, 1}, 1.0f, 0.5f, {0, 0, i * 1.5f + 1.0f});
+```
+
+In other words, a fixed ground (100×1×100, density 0) + 10 unit cubes (density 1, friction 0.5) stacked vertically with a 0.5 gap. Before writing the final assertions, let's empirically verify the behavior with 5 iterations via a simple experiment:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t19_solver_card_tower_experiment -- --no...
+The stack is stable with 5 iterations. The blocks have a 0.5 gap in the C++ reference scene, so they settle into a compact pile (the top block drops by the total gap of about 4.5). To pick robust assertions, let's check the transient steps:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t19_solver_card_tower_experiment -- --no...
+The transient is clean: blocks fall in free-fall until contact, order is preserved, no sideways motion. Now let me check the bevy crate's tests (they shell out to `cargo test`), then replace the experiment with the final test:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mcargo test|mod tests|#\[test\][0m
+Now let me replace the experiment with the final test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t19 2>&1 | tail -15
+Indexing bug in my assertion: `b[1]` is block 0 (initial y = 1.0), not block 1. Let me fix the per-block band:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t19 2>&1 | tail -8
+Test passes. Now the full quality gates — workspace build and full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -10
+Build passes (only pre-existing warnings). Now the full workspace test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^test result|running|error|...
+All green: 120 solver tests (119 existing + 1 new) and 6 bevy tests. Let me verify the final diff:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short && git diff --stat
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/solver.rs
+The diff is clean — only the new test was added. Next, I'll update `.ralph-tui/progress.md` with the learnings:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final verification — full workspace test suite once more, and a check that the test file is clean:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^test result|FAILED|error\[...
+All acceptance criteria are met. Summary of the work:
+
+## US-009 — Headless card-tower stack stability test
+
+**Implementation** (`avbd-solver/src/solver.rs`, new test `t19_solver_card_tower_10_blocks_stable_at_5_iterations`):
+
+- **Stack setup** — ported verbatim from the C++ reference scene `sceneStack` (in `scenes.h` of savant117/avbd-demo3d): a fixed 100×1×100 ground (density 0) plus 10 unit cubes (density 1, friction 0.5) at `(0, i·1.5 + 1.0, 0)` — 0.5 gap between consecutive blocks (Z-up → Y-up conversion).
+- **Solver run** — `solver.iterations = 5` (below the default of 10), 600 steps at the default dt/gravity.
+- **Assertions**:
+  - All positions, velocities, orientations, and angular velocities finite at every step.
+  - No collapse: vertical order preserved (`y[i] > y[i−1]`), bottom block supported above the ground, top block bounded in (9.5, 15.0).
+  - Bounded penetration: adjacent-block gap > 0.9 (penetration < 0.1), consistent with the 0.01 `COLLISION_MARGIN` dead zone.
+  - Near initial positions: no sideways drift (`|x|`, `|z| < 0.1`), and each block falls at most the total initial gap below it.
+
+**Key finding**: the stack settles into a compact pile — the top block falls ~4.6 (the total 4.5 of initial gaps plus margin penetration), so "near initial positions" requires a per-block band rather than a small absolute tolerance. Measured equilibrium gap is ~0.988 with velocities < 0.003 by step 600.
+
+**Validation**:
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings)
+- `cargo test --workspace`: **120 solver + 6 bevy = 126 passing, 0 failed** (baseline 125; no existing tests touched)
+- No git commits made; learnings and two new codebase patterns appended to `.ralph-tui/progress.md`
+
+<promise>COMPLETE</promise>
+
+[91m[Error: Cancelled a request for input this run cannot answer: Web Search][0m
