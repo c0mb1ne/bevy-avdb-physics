@@ -7,3 +7,4 @@
 //! Every type implements the [`Force`][crate::force::Force] trait so the
 //! solver can drive all forces polymorphically through `Box<dyn Force>`.
 pub mod spring;
+pub mod joint;

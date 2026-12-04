@@ -1,0 +1,500 @@
+# Iteration 1 Log
+
+## Metadata
+
+- **Task ID**: US-001
+- **Task Title**: Render spring chain in Bevy
+- **Description**: As a developer, I want the Bevy app to render the 3-block spring chain as boxes connected by lines and to run the solver in a system that writes each body's transform every frame, so that I can verify...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T15:43:38.123Z
+- **Ended At**: 2026-12-04T16:25:16.109Z
+- **Duration**: 41m 37s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type f -name "*.md" | head -50 && echo "---" && ls /ho...
+[94m[read][0m [95m/home/combine/agent/physics/GOAL.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics/avbd-solver /home/combine/agent/physics/avbd-bevy -type f -name "*....
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && git log --oneline -15 && git status --short && ls target/debug 2>/...
+[94m[shell][0m $ grep -c 'name = ' Cargo.lock
+[94m[shell][0m $ cd /home/combine/agent/physics && ls target/ && ls target/debug/ | head -30 && rustc --version && ca...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+Now let me check the Bevy 0.20.1 source in the local registry cache to confirm the exact APIs I'll use (line segments, queries, time).
+
+[94m[shell][0m $ ls ~/.cargo/registry/src/*/bevy-0.20.1/src/ | head -60
+[94m[shell][0m $ ls ~/.cargo/registry/src/*/ | grep bevy_mesh
+[94m[shell][0m $ grep -rn "LineSegments\|LineMaterial\|pub struct Line" $REG/src/*.rs | head -40
+[94m[shell][0m $ grep -rln "pub struct Line\b" $SRC 2>/dev/null
+[94m[shell][0m $ grep -n "pub fn insert_vertex\|pub fn insert_index\|pub fn set_vertices\|pub fn vertices_mut\|pub fn...
+[94m[shell][0m $ grep -n "pub fn from_cuboid\|pub fn from_triangles\|pub fn from_sphere" $REG/src/mesh.rs | head
+[94m[shell][0m $ grep -rn "pub fn from_cuboid\|pub fn from_triangles\|pub fn from_lines" $REG/src/ | head
+[94m[shell][0m $ ls $REG/src/primitives/dim3/
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_mesh-0.20.1/src/primitives/dim3/segment3d.rs[0m
+[94m[shell][0m $ grep -n "pub fn attribute\|pub fn attributes\|fn set_attribute\|pub fn vertex_attribute\|pub fn clea...
+[94m[shell][0m $ sed -n '655,745p' $REG/src/mesh.rs
+[94m[shell][0m $ grep -rn "VertexAttributeValues" $(ls -d ~/.cargo/registry/src/*/bevy_mesh-0.20.1)/src/vertex.rs | h...
+[94m[shell][0m $ find $REG/bevy_ecs-0.20.1/src -name "*.rs" | head -30
+[94m[shell][0m $ ls $REG/bevy_ecs-0.20.1/src/query* 2>/dev/null || find $REG/bevy_ecs-0.20.1/src -name "query*"
+[94m[shell][0m $ sed -n '370,400p' $REG/bevy_ecs-0.20.1/src/query/state.rs
+[94m[shell][0m $ grep -rn "QueryMut" $REG/bevy_ecs-0.20.1/src/query/mod.rs | head
+[94m[shell][0m $ grep -rn "impl.*SystemParam.*Query" $REG/bevy_ecs-0.20.1/src/*.rs $REG/bevy_ecs-0.20.1/src/**/*.rs 2...
+[94m[shell][0m $ sed -n '1150,1200p' $REG/bevy_ecs-0.20.1/src/query/state.rs
+[94m[shell][0m $ grep -n "impl.*Deref.*Query\|impl.*DerefMut.*Query" $REG/bevy_ecs-0.20.1/src/query/mod.rs $REG/bevy_...
+[94m[shell][0m $ sed -n '1,80p' $REG/bevy_ecs-0.20.1/src/query/mod.rs
+[94m[shell][0m $ grep -n "impl.*Deref.*for Query\b\|impl.*Deref for Query\b" $REG/bevy_ecs-0.20.1/src/query/state.rs
+[94m[shell][0m $ grep -rn "struct Query" $REG/bevy_ecs-0.20.1/src/query/world_query.rs | head
+[94m[shell][0m $ sed -n '487,650p' $REG/bevy_ecs-0.20.1/src/system/query.rs
+[94m[shell][0m $ sed -n '650,800p' $REG/bevy_ecs-0.20.1/src/system/query.rs
+[94m[shell][0m $ grep -rn "pub use.*VertexAttributeValues\|pub enum VertexAttributeValues" $REG/bevy_mesh-0.20.1/src/...
+[94m[shell][0m $ sed -n '315,345p' $REG/bevy_mesh-0.20.1/src/vertex.rs
+[94m[shell][0m $ grep -rn "impl From<Vec<Vec3>> for VertexAttributeValues" $REG/bevy_mesh-0.20.1/src/ -r
+[94m[shell][0m $ grep -rn "impl.*From.*for VertexAttributeValues" $REG/bevy_mesh-0.20.1/src/*.rs | head -20
+[94m[shell][0m $ sed -n '1,110p' $REG/bevy_mesh-0.20.1/src/conversions.rs
+[94m[shell][0m $ grep -rn "LineList" $REG/bevy-0.20.1/ $REG/bevy_material-0.20.1/src/ $REG/bevy_core_pipeline-0.20.1/...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0.20.1/examples/3d/lines.rs[0m
+[94m[shell][0m $ grep -rn "NORMAL" $REG/bevy_material-0.20.1/src/standard.rs | head -5
+[94m[shell][0m $ grep -rn "line\|Line" $REG/bevy_material-0.20.1/src/lib.rs 2>/dev/null | head -5
+[94m[shell][0m $ ls $REG/bevy_material-0.20.1/src/
+[94m[shell][0m $ find $REG -path "*bevy*material*" -name "*.wesl" 2>/dev/null | head
+[94m[shell][0m $ env | grep -i -E "display|gpu|wgpu|sw|headless" | head
+[94m[shell][0m $ timeout 3 xset q 2>&1 | head -3
+The environment has a live GNOME display (X + Wayland + GPU), so Bevy can actually render. Let me grab the example's line shader and check the `Segment3d` export.
+
+[94m[shell][0m $ grep -rn "Segment3d\|Polyline3d" $REG/bevy_shape-0.20.1/src/lib.rs | head
+[94m[shell][0m $ find $REG -maxdepth 1 -name "bevy_shape*"
+[94m[shell][0m $ grep -rn "ATTRIBUTE_NORMAL\|NORMAL" $REG/bevy_core_pipeline-0.20.1/src/render_world.rs | head -10
+[94m[shell][0m $ grep -rn "fn insert_missing\|missing_attr\|MissingAttribute\|fill_missing" $REG/bevy_core_pipeline-0...
+[94m[shell][0m $ grep -rn "NORMAL" $REG/bevy_pbr-0.20.1/src/render/pbr_types.wesl | head
+[94m[shell][0m $ grep -rn "normal" $REG/bevy_pbr-0.20.1/src/render/mesh.rs | head -20
+[94m[shell][0m $ grep -n "not defined(VERTEX_NORMALS)\|defined(VERTEX_NORMALS)" $REG/bevy_pbr-0.20.1/src/render/pbr.w...
+[94m[shell][0m $ grep -n "normal" $REG/bevy_pbr-0.20.1/src/render/pbr_fragment.wesl | head -15
+[94m[shell][0m $ grep -rn "prepass_normal" $REG/bevy_pbr-0.20.1/src/render/pbr_functions.wesl | head -5
+[94m[shell][0m $ sed -n '40,110p' $REG/bevy_pbr-0.20.1/src/render/pbr_prepass.wesl
+[94m[shell][0m $ sed -n '1,120p' $REG/bevy_pbr-0.20.1/src/render/pbr.wesl
+[94m[shell][0m $ sed -n '1,110p' $REG/bevy_pbr-0.20.1/src/render/mesh.wesl
+[94m[shell][0m $ sed -n '110,180p' $REG/bevy_pbr-0.20.1/src/render/pbr_prepass.wesl
+[94m[shell][0m $ sed -n '30,110p' $REG/bevy_pbr-0.20.1/src/render/pbr_fragment.wesl
+[94m[shell][0m $ grep -rn "LOAD_PREPASS_NORMALS" $REG/bevy_pbr-0.20.1/src/render/*.rs | grep -v wesl | head
+[94m[shell][0m $ sed -n '3580,3640p' $REG/bevy_pbr-0.20.1/src/render/mesh.rs
+[94m[shell][0m $ grep -n "NORMAL_PREPASS" $REG/bevy_pbr-0.20.1/src/render/mesh.rs | head
+[94m[shell][0m $ sed -n '80,140p' $REG/bevy_pbr-0.20.1/src/render/forward_io.wesl
+Let me verify a few export details: `Segment3d` in the bevy prelude, `RenderAssetUsages::default()`, and the `Time::delta` API.
+
+[94m[shell][0m $ grep -rn "RENDER_WORLD" $REG/bevy_asset-0.20.1/src/render_asset_usages.rs 2>/dev/null | head
+Let me verify how the PBR pipeline handles meshes without normals (key for line segments with `StandardMaterial`), then check the vertex shader in mesh.wesl.
+
+[94m[shell][0m $ sed -n '180,320p' $REG/bevy_pbr-0.20.1/src/render/mesh.wesl
+[94m[shell][0m $ sed -n "$(grep -n 'fn prepare_world_normal' $REG/bevy_pbr-0.20.1/src/render/pbr_functions.wesl | hea...
+[94m[shell][0m $ sed -n '1,180p' $REG/bevy_pbr-0.20.1/src/render/mesh.wesl | grep -n "vertex\|world_normal\|@if" | he...
+[94m[shell][0m $ sed -n '34,108p' $REG/bevy_pbr-0.20.1/src/render/mesh.wesl
+I've discovered an important detail: when `VERTEX_NORMALS` is not defined (which is the case for a position-only line mesh), `out.world_normal` remains zero, and the fragment shader executes `normalize(world_normal)` — this could potentially become NaN. Let me check WSL's `normalize` definition and investigate whether the pipeline fills in the missing attributes.
+
+[94m[shell][0m $ grep -rn "NORMAL\|normal" $REG/bevy_pbr-0.20.1/src/render/gpu_preprocess.rs | head -20
+[94m[shell][0m $ grep -rn "fn normalize" $REG/wsl-*/src/ 2>/dev/null | head -5
+[94m[shell][0m $ ls $REG | grep -i "wsl\|wgsl"
+[94m[shell][0m $ grep -rn "normalize" $REG/bevy_pbr-0.20.1/src/render/utils.wesl 2>/dev/null | head
+[94m[shell][0m $ grep -n "wsl" /home/combine/agent/physics/Cargo.lock | head -10
+[94m[shell][0m $ sed -n "$(grep -n '^name = .bevy_core_pipeline' /home/combine/agent/physics/Cargo.lock | cut -d: -f1...
+[94m[shell][0m $ grep -rn "wesl" $REG/bevy_core_pipeline-0.20.1/Cargo.toml | head
+[94m[shell][0m $ sed -n '61,200p' $REG/bevy_core_pipeline-0.20.1/Cargo.toml
+[94m[shell][0m $ ls $REG/bevy_render-0.20.1/src/ | head -30
+[94m[shell][0m $ sed -n "$(grep -n 'fn normalize' $REG/bevy_render-0.20.1/src/maths.wesl | head -1 | cut -d: -f1),+6p...
+[94m[shell][0m $ grep -rn "ATTRIBUTE_NORMAL" $REG/bevy_pbr-0.20.1/src/render/mesh.rs | head -10
+[94m[shell][0m $ grep -rn "LineList" $REG/bevy_pbr-0.20.1/src/ $REG/bevy_core_pipeline-0.20.1/src/ $REG/bevy_render-0...
+[94m[shell][0m $ sed -n '3240,3320p' $REG/bevy_pbr-0.20.1/src/render/mesh.rs
+LineList is fully supported. Now let me check how the unlit material path handles normals (to decide if I need normals on line meshes):
+
+[94m[shell][0m $ sed -n '110,190p' $REG/bevy_pbr-0.20.1/src/render/pbr_fragment.wesl
+[94m[shell][0m $ sed -n '190,280p' $REG/bevy_pbr-0.20.1/src/render/pbr_fragment.wesl
+[94m[shell][0m $ sed -n '280,340p' $REG/bevy_pbr-0.20.1/src/render/pbr_fragment.wesl
+Since `pbr_input.N = normalize(world_normal)` is computed unconditionally, the line mesh needs a normal attribute (otherwise it becomes NaN). Next, let's verify the `From<Vec<Vec3>> for VertexAttributeValues` conversion and the `Segment3d` export:
+
+[94m[shell][0m $ sed -n '40,110p' $REG/bevy_mesh-0.20.1/src/conversions.rs
+[94m[shell][0m $ grep -rn "pub use bevy_shape" $REG/bevy-0.20.1/src/ 2>/dev/null | head -5
+[94m[shell][0m $ grep -n "bevy_shape\|Segment3d\|prelude" $REG/bevy-0.20.1/src/lib.rs | head -20
+[94m[shell][0m $ grep -n "^pub mod\|^mod \|pub use" $REG/bevy-0.20.1/src/lib.rs | head -60
+[94m[shell][0m $ ls $REG/bevy_internal-0.20.1/src/ 2>/dev/null | head
+[94m[shell][0m $ grep -n "Mesh3d\|StandardMaterial" $REG/bevy_internal-0.20.1/src/prelude.rs | head -5
+[94m[shell][0m $ grep -rn "Mesh3d\|StandardMaterial" $REG/bevy_internal-0.20.1/src/prelude.rs | head -8
+[94m[shell][0m $ grep -n "bevy_shape\|shape" $REG/bevy_internal-0.20.1/src/lib.rs | head
+[94m[shell][0m $ grep -rn "pub use" $REG/bevy_shape-0.20.1/src/prelude.rs 2>/dev/null | head
+[94m[shell][0m $ sed -n '380,410p' $REG/bevy_shape-0.20.1/src/dim3.rs
+All API details confirmed. Now let me read the existing project files to understand the current state:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+Now the solver API:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me check the Spring API and the maths re-exports:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[shell][0m $ grep -n "pub use\|pub mod\|pub struct\|pub fn" /home/combine/agent/physics/avbd-solver/src/lib.rs
+[94m[shell][0m $ cat /home/combine/agent/physics/avbd-solver/src/forces/mod.rs 2>/dev/null || ls /home/combine/agent/...
+I've grasped the overall picture of the solver API. Next, I'll check the `Force` trait's Send/Sync bounds and the `Time` API (for the headless test, I need to control the frame delta deterministically):
+
+[94m[shell][0m $ grep -n "pub fn" $REG/bevy_time-0.20.1/src/time.rs | head -40
+[94m[shell][0m $ sed -n '200,300p' $REG/bevy_time-0.20.1/src/time.rs
+[94m[shell][0m $ grep -n "pub fn\|advance_by\|SystemTime" $REG/bevy_time-0.20.1/src/systems.rs 2>/dev/null | head -20
+[94m[shell][0m $ grep -rn "advance_by" $REG/bevy_time-0.20.1/src/lib.rs $REG/bevy_time-0.20.1/src/virt.rs 2>/dev/null...
+[94m[shell][0m $ grep -rn "pub fn update" $REG/bevy_time-0.20.1/src/real.rs | head
+[94m[shell][0m $ sed -n '60,200p' $REG/bevy_time-0.20.1/src/lib.rs
+All API details are confirmed. Let me verify the `World::init_resource` / `insert_resource` API and `Quat::rotate_vector` in glam 0.34:
+
+[94m[shell][0m $ ls $REG | grep glam
+[94m[shell][0m $ sed -n "$(grep -n 'pub fn rotate_vector' $REG/glam-0.34.3/src/quaternion.rs | cut -d: -f1),+15p" $RE...
+[94m[shell][0m $ grep -rn "pub fn rotate_vector" $REG/glam-0.34.3/src/ | head -3
+[94m[shell][0m $ grep -rn "pub fn rotate_vector" $REG/glam-0.33.12/src/quaternion.rs 2>/dev/null | head -2
+[94m[shell][0m $ ls $REG/glam-0.34.3/src/f32/ | head -30
+[94m[shell][0m $ grep -rn "rotate_vector" $REG/glam-0.34.3/src/ | head -5
+[94m[shell][0m $ grep -rn "Quat" $REG/glam-0.34.3/src/lib.rs | head -10
+[94m[shell][0m $ grep -rn "pub fn rotate_vector\|pub const fn rotate_vector" $REG/glam-0.34.3/src/f32/quat.rs 2>/dev/...
+[94m[shell][0m $ grep -rn "fn rotate_vector" $REG/glam-0.34.3/src/f32/scalar/quat.rs
+[94m[shell][0m $ grep -n "pub fn\|pub const fn" $REG/glam-0.34.3/src/f32/scalar/quat.rs | head -40
+[94m[shell][0m $ sed -n '339,400p' $REG/glam-0.34.3/src/f32/scalar/quat.rs
+I found that `Quat::from_rotation_arc` handles singularities. Now I'll verify the `Resource` derive macro in bevy_ecs 0.20 and check how `Assets::get_mut` is used with meshes in systems.
+
+[94m[shell][0m $ ls $REG/bevy_ecs-0.20.1/src/ | grep -i res
+Now let me check the bevy_time prelude exports and `App::world_mut` signature:
+
+[94m[shell][0m $ grep -rn "pub fn world_mut\|pub fn world\b" $REG/bevy_app-0.20.1/src/app.rs | head -5
+All APIs verified. Let me do a final check on `Mesh::ATTRIBUTE_NORMAL` and `Indices` names, then write the code:
+
+[94m[shell][0m $ grep -n "pub const ATTRIBUTE_NORMAL\b" -A 2 $REG/bevy_mesh-0.20.1/src/mesh.rs | head -4
+[94m[shell][0m $ grep -n "pub enum Indices" -A 8 $REG/bevy_mesh-0.20.1/src/mesh.rs | head -12
+[94m[shell][0m $ grep -rn "Indices::U32" $REG/bevy_mesh-0.20.1/src/primitives/dim3/cuboid.rs | head -2
+All APIs confirmed. Now writing the implementation files:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m "//! Bevy systems that drive the AVBD solver and mirror body state to entities.
+//!
+//! The solver (`avbd-solver`) is the single source of truth for body state.
+//! These systems:
+//! 1. [`step_physics... (7855 chars)"
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m "//! Scene builders for the AVBD app.
+//!
+//! Scene construction calls the solver API and creates Bevy entities/meshes in
+//! lockstep: each solver body gets a `Mesh3d` unit box (with a
+//! [`BodyHandl... (3879 chars)"
+Now update `main.rs`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+Now let's build:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -30
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^error|^  -->" | head -40
+Several issues. Let me check the glam version mismatch (avbd-solver may use a different glam than bevy) and the QueryData impl:
+
+[94m[shell][0m $ grep -n "name = \"glam\"" -A 2 /home/combine/agent/physics/Cargo.lock
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | sed -n '/E0308/,/^error/p' | head -...
+Bevy 0.20.1 uses glam 0.33.12 while avbd-solver uses glam 0.34.3 — type mismatch. Let me verify:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo tree -p avbd-bevy -i glam 2>/dev/null | head -20
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo tree -e normal -p avbd-bevy 2>/dev/null | grep -i "glam" | h...
+Bevy 0.20.1 is pinned to glam 0.33, while avbd-solver uses glam 0.34 — I need conversion at the boundary. Also, let me check the QueryData implementation in bevy_ecs 0.20 for mutable components:
+
+[94m[shell][0m $ grep -rn "QueryData" $REG/bevy_ecs-0.20.1/src/query/fetch.rs | head -20
+Let me get the full error details and check the glam usage in the solver:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -rn "glam::\|Vec3\|Quat\|Mat3\|\.cross\|\.length\|\.dot\|\.no...
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^error|^warning: unused|--...
+Now I understand the errors. Let me analyze the key issues:
+
+1. **Glam version mismatch** (0.33 in bevy vs 0.34 in solver) — need conversion or unification
+2. **`&mut Transform` as query filter** — need to check the Bevy 0.20 Query API
+3. **`Solver` not `Debug`** — remove `Debug` derive
+4. **`Transform::identity()`** doesn't exist — need `Transform::default()`
+5. **`mut solver`** needed
+
+Let me investigate the Query API and whether unifying glam versions is safe:
+
+[94m[shell][0m $ sed -n '470,500p' $REG/bevy_ecs-0.20.1/src/system/query.rs
+[94m[shell][0m $ grep -n "pub const fn new\|pub fn new\|pub const fn from_xyzw\|pub fn from_xyzw\|pub const fn from_a...
+[94m[shell][0m $ grep -n "pub fn identity\|pub fn default\|impl Default\|pub const fn new\|pub fn new" $REG/bevy_tran...
+Key finding: In Bevy 0.20.1, `Query<'world, 'state, D: QueryData, F: QueryFilter = ()>` — the second generic param is a **filter**, not data. So mutable components must go in the `D` tuple: `Query<(&BodyHandle, &mut Transform)>`.
+
+Let me verify glam 0.33 constructors and check whether the solver's glam API usage is compatible with 0.33 (to decide on unification):
+
+[94m[shell][0m $ grep -rhoE "\.(cross|dot|length|normalize|is_finite|abs_diff_eq|from_diagonal|from_rotation_arc|from...
+[94m[shell][0m $ grep -rn "pub fn from_rotation_arc\|pub fn from_axis_angle" $REG/glam-0.33.12/src/f32/quat.rs | head
+[94m[shell][0m $ grep -rn "pub const fn new" $REG/glam-0.33.12/src/f32/vec3.rs | head
+[94m[shell][0m $ grep -rln "pub struct Quat" $REG/glam-0.33.12/src/
+Let me verify the specific glam methods the solver uses exist in glam 0.33 (to decide between unifying vs. converting):
+
+[94m[shell][0m $ grep -n "pub const fn new\|pub fn new" $REG/glam-0.33.12/src/f32/scalar/quat.rs | head
+`Mat3::from_diagonal` didn't show up in mat3.rs. Let me check where it is in 0.33:
+
+[94m[shell][0m $ grep -rn "Mat3::" /home/combine/agent/physics/avbd-solver/src/ | grep -v "Mat3::ZERO\|Mat3::from_dia...
+[94m[shell][0m $ grep -rln "fn from_diagonal" $REG/glam-0.34.3/src/f32/ | head
+`Mat3::from_diagonal` exists in 0.33. All the solver's glam APIs appear 0.33-compatible. However, I'll keep the solver untouched and convert at the boundary (safest — the solver is complete and tested). Let me verify the `Quat` constructors in both glam versions:
+
+[94m[shell][0m $ grep -n "pub const fn new\|pub fn new\|pub const fn from_xyzw\|pub fn from_xyzw" $REG/glam-0.34.3/sr...
+Both have `from_xyzw` (no `Quat::new`). I'll use `from_xyzw` for both. Now let me read the existing `core_plugin.rs` to match its test patterns and conventions exactly:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+Now I understand the exact patterns. Let me verify `MinimalPlugins` includes `TimePlugin` (needed so `time.delta_secs()` advances in my test):
+
+[94m[shell][0m $ grep -rln "pub struct MinimalPlugins" $REG/bevy-0.20.1/src/
+[94m[shell][0m $ grep -rln "MinimalPlugins" $REG/bevy-0.20.1/src/ 2>/dev/null | head
+[94m[shell][0m $ grep -rln "pub struct MinimalPlugins\|MinimalPlugins {" $REG/bevy-0.20.1/src/ $REG/bevy_app-0.20.1/ ...
+[94m[shell][0m $ grep -rln "MinimalPlugins" $REG/bevy-0.20.1/src/ 2>/dev/null
+[94m[shell][0m $ grep -rln "pub struct MinimalPlugins\|struct MinimalPlugins" $REG/ 2>/dev/null | head
+[94m[shell][0m $ grep -n "MinimalPlugins\|TimePlugin\|pub struct\|add_plugins\|WorldPlugin\|Schedules\|fn build" $REG...
+`MinimalPlugins` includes `TimePlugin`. Let me see its full composition to confirm `Transform` and other essentials are present:
+
+[94m[shell][0m $ sed -n '160,205p' $REG/bevy_internal-0.20.1/src/default_plugins.rs
+`MinimalPlugins` includes `TimePlugin` — good. Now let me look at the exact t15 chain test to mirror its step count and assertions precisely:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "build_3block_chain\|fn t15\|for _ in\|\.step()\|d1\|d2\|2...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me verify `update_with_duration` is deterministic (not wall-clock based), which my test relies on:
+
+[94m[shell][0m $ sed -n '76,115p' $REG/bevy_time-0.20.1/src/real.rs
+Confirmed: the first `app.update()` has `delta = 0` (no physics step), so each subsequent update steps once. I'll run enough updates to be safely in the converged regime. Let me verify the exact solver API signatures before writing:
+
+[94m[shell][0m $ grep -n "pub position\|pub orientation\|pub velocity\|pub mass\|pub angular_velocity" avbd-solver/sr...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+All signatures confirmed. Now let me rewrite `physics.rs` with all fixes (boundary conversion, correct Query syntax, ordering, no Debug derive):
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m "//! Bevy systems that drive the AVBD solver and mirror body state to entities.
+//!
+//! The solver (`avbd-solver`) is the single source of truth for body state.
+//! These systems:
+//! 1. [`step_physics... (10328 chars)"
+Let me remove the unused `SolverQuat` import in the test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now `scenes.rs` with the conversion at the solver boundary:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m "//! Scene builders for the AVBD app.
+//!
+//! Scene construction calls the solver API and creates Bevy entities/meshes in
+//! lockstep: each solver body gets a `Mesh3d` unit box (with a
+//! [`BodyHandl... (4378 chars)"
+I used a non-existent `to_bevy_position`. Let me fix it to `to_bevy_vec3` and import it:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+Now let me build the avbd-bevy package to check compilation:
+
+[94m[shell][0m $ echo "=== EXIT: done ==="
+Two issues: (1) `solver` is moved into the resource before I iterate `solver.bodies`; (2) `Handle` may not be `Copy`. Let me verify `Handle: Copy`:
+
+[94m[shell][0m $ grep -rn "impl.*QueryData for &mut\|unsafe impl.*QueryData for &mut" $REG/bevy_ecs-0.20.1/src/query/...
+[94m[shell][0m $ grep -rln "pub struct Handle<" $REG/ 2>/dev/null | head
+[94m[shell][0m $ ls $REG/ | grep -i "bevy_asset\|bevy_mesh\|bevy_render"
+[94m[shell][0m $ grep -rn "pub struct Handle\|derive.*Copy\|impl.*Copy" $REG/bevy_asset-0.20.1/src/handle.rs 2>/dev/n...
+[94m[shell][0m $ sed -n '1,60p' $REG/bevy_asset-0.20.1/src/handle.rs | grep -n "struct Handle\|derive\|pub struct\|im...
+[94m[shell][0m $ sed -n '1,30p' $REG/bevy_asset-0.20.1/src/handle.rs
+[94m[shell][0m $ grep -n "Handle" $REG/bevy_asset-0.20.1/src/handle.rs | grep -i "struct\|type\|impl\|derive" | head
+[94m[shell][0m $ grep -rn -B3 "pub struct Handle" $REG/bevy_asset-0.20.1/src/handle.rs
+[94m[shell][0m $ sed -n '230,290p' $REG/bevy_asset-0.20.1/src/handle.rs
+[94m[shell][0m $ grep -n "^pub struct\|^#\[derive\|pub enum\|struct Handle" $REG/bevy_asset-0.20.1/src/handle.rs | he...
+[94m[shell][0m $ sed -n '110,175p' $REG/bevy_asset-0.20.1/src/handle.rs
+`Handle<T>` is a `Clone`-only enum (not `Copy`), so I must `.clone()` handles reused in loops. Let me also verify `&mut T` has a `QueryData` impl (needed for mutable queries):
+
+[94m[shell][0m $ sed -n '2595,2615p' $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+[94m[shell][0m $ grep -rn "QueryData for &mut\|QueryData for &T\|QueryData for & " $REG/bevy_ecs-0.20.1/src/query/fet...
+[94m[shell][0m $ sed -n '1986,2030p' $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+`Handle<T>` is `Clone`-only (not `Copy`). The `&mut Transform` errors may be cascading from the other errors. Let me fix the definite issues first — restructure to capture positions before moving the solver, and clone handles in loops:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m "//! Scene builders for the AVBD app.
+//!
+//! Scene construction calls the solver API and creates Bevy entities/meshes in
+//! lockstep: each solver body gets a `Mesh3d` unit box (with a
+//! [`BodyHandl... (4676 chars)"
+[94m[shell][0m $ echo "=== done ==="
+The `&mut Transform` error persists — it's real. Let me examine how Bevy 0.20 handles mixed read/mut in query tuples:
+
+[94m[shell][0m $ sed -n '324,380p' $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+[94m[shell][0m $ sed -n '3610,3670p' $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+The tuple's `Item` is built from each element's `Item`. Let me find the base `QueryData for &mut T` impl (it wasn't in fetch.rs):
+
+[94m[shell][0m $ grep -rn "QueryData for &mut\|QueryData for &T\|for &mut T" $REG/bevy_ecs-0.20.1/src/query/*.rs | he...
+There's no base `QueryData for &mut T` impl — only sub-traits. Let me look at the full section before line 2599 to find how mutable queries are implemented:
+
+[94m[shell][0m $ sed -n '2540,2600p' $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+[94m[shell][0m $ sed -n '2500,2540p' $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+Found it — `&mut T` has `type Item<'w, 's> = Mut<'w, T>`, so the query yields `Mut<Transform>`, not `&mut Transform`. Let me check the `Mut` struct's `Deref`/`DerefMut` impls:
+
+[94m[shell][0m $ grep -n "struct Mut\b\|struct Mut<" $REG/bevy_ecs-0.20.1/src/query/fetch.rs
+[94m[shell][0m $ grep -rn "pub struct Mut" $REG/bevy_ecs-0.20.1/src/ | head
+[94m[shell][0m $ grep -n "impl.*Deref for Mut\|impl.*DerefMut for Mut\|impl<D: Deref>.*Mut\|for Mut<'" $REG/bevy_ecs-...
+[94m[shell][0m $ sed -n '1080,1180p' $REG/bevy_ecs-0.20.1/src/change_detection/params.rs | grep -n "impl\|Deref\|fn d...
+[94m[shell][0m $ grep -n "^impl.*Mut\b\|^impl.*Mut<" $REG/bevy_ecs-0.20.1/src/change_detection/params.rs | head -20
+No `Deref`/`DerefMut` for `Mut` in params.rs. Let me check the `impl_methods!` macro and how `Mut` derefs:
+
+[94m[shell][0m $ grep -rn "Deref for Mut\|DerefMut for Mut\|Deref for &'w mut\|Deref for &mut" $REG/bevy_ecs-0.20.1/s...
+[94m[shell][0m $ sed -n '514,610p' $REG/bevy_ecs-0.20.1/src/change_detection/traits.rs
+`Mut<T>` has `into_inner()` → `&mut T` (via `impl_methods!`), but no direct `DerefMut`. Let me confirm `impl_methods!` is applied to `Mut` and check for any `Deref` impl:
+
+[94m[shell][0m $ sed -n '1076,1083p' $REG/bevy_ecs-0.20.1/src/change_detection/params.rs
+`impl_methods!(Mut<'w, T>, T,);` exists but no `Deref` found by my grep. Yet the error implies a shared deref. Let me search ALL `Deref` impls in params.rs:
+
+[94m[shell][0m $ grep -n "Deref\|DerefMut\|AsMut\|AsRef" $REG/bevy_ecs-0.20.1/src/change_detection/params.rs
+No `Deref`/`DerefMut` on `Mut<T>` — so I must use `into_inner()`. But let me first see how Bevy 0.20's own code does mutable transform queries to match the idiomatic pattern:
+
+[94m[shell][0m $ grep -rn "\.into_inner()" $REG/bevy_*/src/*.rs 2>/dev/null | head
+[94m[shell][0m $ grep -rln "Query<&mut Transform>" $REG/bevy-0.20.1/examples/ 2>/dev/null | head
+Many examples assign directly (`transform.translation = ...`). Let me see how they iterate the query:
+
+[94m[shell][0m $ sed -n '465,480p' $REG/bevy-0.20.1/examples/3d/mirror.rs
+The working Bevy 0.20.1 example uses `for (mut transform, mut cube) in &mut cubes` with direct field assignment. This proves `Mut<T>` (the query item type for `&mut T`) supports mutable field access. Let me confirm how — reading the full `impl_methods!` macro and searching the whole crate for a `Deref`/`DerefMut` on `Mut`:
+
+[94m[shell][0m $ sed -n '514,660p' $REG/bevy_ecs-0.20.1/src/change_detection/traits.rs
+[94m[shell][0m $ grep -rn "Deref" $REG/bevy_ecs-0.20.1/src/ | grep -v "Contiguous\|// \|DerefMut for Contig" | head -...
+Found it — there's a **separate** macro at lines 420/493 that generates `Deref`/`DerefMut`. Let me see which types it's applied to:
+
+[94m[shell][0m $ sed -n '400,513p' $REG/bevy_ecs-0.20.1/src/change_detection/traits.rs
+[94m[shell][0m $ grep -n "impl_\|Deref\|Mut<\|NonSendMut" $REG/bevy_ecs-0.20.1/src/change_detection/params.rs | grep ...
+Now let me confirm `change_detection_mut_impl!` is applied to `Mut<'w, T>` (which provides `DerefMut` + `AsMut`):
+
+[94m[shell][0m $ sed -n '1340,1360p' $REG/bevy_ecs-0.20.1/src/change_detection/params.rs
+`Mut<'w, T>` does implement `DerefMut` + `AsMut` (via `change_detection_mut_impl!`), so `transform.translation = ...` **should** work when `transform: Mut<Transform>`. The error says it was behind a `&` reference — which means `.iter()` yields a different (read-only) item type than iterating `&mut query`. Let me check the `Query::iter` vs `&mut Query` iteration semantics:
+
+[94m[shell][0m $ grep -rn "IntoIterator for &mut Query\|IntoIterator for &Query\|impl.*IntoIterator.*Query" $REG/bevy...
+[94m[shell][0m $ ls $REG/bevy_ecs-0.20.1/src/query/
+[94m[shell][0m $ grep -rn "type Item\|impl.*IntoIterator\|impl.*Iterator\|fn iter" $REG/bevy_ecs-0.20.1/src/query/ite...
+Let me re-read the actual current state of `physics.rs` to see exactly what's at the error lines and confirm the iteration pattern:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[shell][0m $ grep -rn "pub fn iter\b" $REG/bevy_ecs-0.20.1/src/query/*.rs
+**Found the root cause.** `Query::iter()` returns `QueryIter<'w, 's, D::ReadOnly, F>` (state.rs:1176) — it uses `D::ReadOnly`, so `&mut Transform` becomes `&Transform` (shared). That's why the assignment failed. The working pattern is iterating `&mut query`. Let me find the `IntoIterator` impl for `&mut Query` to confirm the item type:
+
+[94m[shell][0m $ grep -n "IntoIterator\|fn iter\|type Item\|struct Query\|impl.*Query<" $REG/bevy_ecs-0.20.1/src/quer...
+Key finding: `Query::iter()` uses `D::ReadOnly` (read-only), while `iter_mut()` uses `D` (with `Mut<T>`). But the example uses `for (a, b) in &mut query`. Let me find the `IntoIterator` impl for `&mut Query`:
+
+[94m[shell][0m $ grep -rn "impl.*Iterator for &mut Query\|impl.*Iterator for &Query\|for &mut Query<\|for &Query<" $R...
+No `IntoIterator for &mut Query` found — let me read the actual example to see the exact working pattern (my earlier read may have been imprecise):
+
+[94m[shell][0m $ sed -n '55,95p' $REG/bevy-0.20.1/examples/transforms/scale.rs
+The pattern is confirmed: `for (mut transform, mut cube) in &mut cubes`. But I can't find the `IntoIterator` impl. Let me search the entire bevy_ecs crate (it may be macro-generated or elsewhere):
+
+[94m[shell][0m $ grep -n "IntoIterator" $REG/bevy_ecs-0.20.1/src/query/state.rs
+There's genuinely no `IntoIterator for &mut Query`. Let me look at the `Query` struct's full impl blocks in state.rs to see exactly what iteration APIs exist:
+
+[94m[shell][0m $ grep -rn "for .*) in &mut " $REG/bevy_*/src/*.rs 2>/dev/null | grep -i "transform\|query" | head -10
+The `for (...) in &mut query` idiom is used throughout bevy 0.20.1, so the impl must exist. `Query` isn't in state.rs (only `QueryState` is). Let me find where `Query` is defined and its impls:
+
+[94m[shell][0m $ grep -n "impl.*Query<\|impl<'w, 's, D\|impl<'w, 's, D: \|IntoIterator\|pub struct Query" $REG/bevy_e...
+[94m[shell][0m $ grep -n "struct Query\|impl<" $REG/bevy_ecs-0.20.1/src/query/state.rs | head
+The public `Query` struct is in `system/query.rs` (line 487), not state.rs. Let me look at its methods and any `IntoIterator` impl there:
+
+[94m[shell][0m $ sed -n '487,540p' $REG/bevy_ecs-0.20.1/src/system/query.rs
+Now I have the complete picture. The `IntoIterator for &mut Query` impl is at system/query.rs:2892. Let me confirm its item type:
+
+[94m[shell][0m $ sed -n '2874,2910p' $REG/bevy_ecs-0.20.1/src/system/query.rs
+Confirmed: `IntoIterator for &mut Query` (line 2892) yields `D::Item` = `(&BodyHandle, Mut<Transform>)`, so `transform: Mut<Transform>` with `DerefMut` — the assignment works. The fix is to iterate `&mut query` instead of `.iter()`.
+
+Now let me verify the exact `World::query` / `Query::iter` signatures for the test, and check how the existing tests in this codebase iterate (the summary mentioned `.iter(world)`):
+
+[94m[shell][0m $ grep -rn "pub fn query\b" $REG/bevy_ecs-0.20.1/src/world.rs
+[94m[shell][0m $ grep -rn "\.iter(\|\.iter_mut(\|query::<\|in &mut\|for .* in" /home/combine/agent/physics/avbd-bevy/...
+The existing test uses `query.iter(world)` with a world arg, but `Query::iter` in system/query.rs takes only `&self`. This means `World::query()` returns a different type than the `Query` in system/query.rs. Let me find what `World::query()` actually returns:
+
+[94m[shell][0m $ grep -rln "pub struct World\b" $REG/bevy_ecs-0.20.1/src/
+Now it's clear. There are **two** query mechanisms:
+- `World::query::<D>()` → `QueryState<D, ()>` (world/mod.rs:1864) — used in **tests**, methods take `world` arg (e.g. `.iter(world)`, `.single_mut(world)`).
+- `Query<'w,'s,D,F>` (system/query.rs:487) — the **system param**, with `iter()`/`iter_mut()` (no world arg) and `IntoIterator for &mut Query`.
+
+Let me read the existing test to copy the exact `QueryState` pattern:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+I now have the exact patterns. Before rewriting, let me verify the solver's public API (`dt`, `step()`, `bodies`) and the glam 0.33 functions I'll use (`Quat::from_rotation_arc`):
+
+[94m[shell][0m $ grep -rn "pub const fn from_rotation_arc\|pub const Y:\|pub const ZERO\|fn from_rotation_arc" $REG/g...
+Solver API confirmed (`pub bodies`, `pub dt`, `pub fn step`). Let me locate the exact glam version Bevy 0.20.1 uses and verify the functions I need:
+
+[94m[shell][0m $ grep -rn "pub const fn from_rotation_arc\|pub const Y:\|pub const ZERO:\|pub fn from_rotation_arc" $...
+[94m[shell][0m $ grep -rn "impl Sub for Quat\|impl.*Sub.*for Quat\|pub fn length" $glamdir/src/quaternion.rs | head
+[94m[shell][0m $ grep -rn "pub const Y\|pub const ZERO" $glamdir/src/ 2>/dev/null | head
+All glam functions confirmed (`from_rotation_arc`, `Vec3::Y`/`ZERO` exist in glam 0.33). Now let me read the full current `physics.rs` to rewrite it cleanly with all fixes:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now I understand all the pieces. There are important borrow details in the test — I need to verify whether `QueryState` holds a borrow of the world (to know if I can call `world.query()` multiple times). Let me check the `QueryState` struct fields:
+
+[94m[shell][0m $ sed -n '1864,1880p' $REG/bevy_ecs-0.20.1/src/world/mod.rs
+`QueryState` holds only a `WorldId` (not a borrow of the world), so I can call `world.query()` multiple times and pass `world` to `.iter(world)`. 
+
+I also spotted a bug in my `update_spring_lines`: with the mesh spanning local `(0,0,0)→(0,1,0)` and translating to the *midpoint*, the line would extend from the midpoint to `(3p_b − p_a)/2` — not centered. The fix is to translate to `p_a` (line then spans `p_a→p_b`). Let me re-read the current `scenes.rs` to confirm its state before rewriting both files:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+`scenes.rs` is correct (build errors were only in physics.rs). Now let me rewrite `physics.rs` with all fixes: `&mut` query iteration in the systems, the spring-line translation fix (translate to `p_a` so the line spans `p_a→p_b`), and the restructured test using block-scoped borrows + the `QueryState` pattern:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m "//! Bevy systems that drive the AVBD solver and mirror body state to entities.
+//!
+//! The solver (`avbd-solver`) is the single source of truth for body state.
+//! These systems:
+//! 1. [`step_physics... (11310 chars)"
+Now let me build the `avbd-bevy` package to check for compile errors:
+
+[94m[shell][0m $ echo "=== EXIT: done ==="
+The `transform` binding needs `mut` (matching the example's `for (mut transform, ...) in &mut cubes`). The `DerefMut` on `Mut<Transform>` requires a mutable binding. Let me fix both loops:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[shell][0m $ echo "=== EXIT: done ==="
+Let me see the full build output around that line:
+
+[94m[shell][0m $ echo "=== EXIT: done ==="
+Build succeeds. Only one warning: `to_solver_quat` is unused (the scene build never converts a quat into the solver — orientations start at identity and springs attach at centers so blocks don't rotate). I'll keep the bridge symmetric (it's the documented glam-version boundary) and suppress the dead-code lint on that one function:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now let me build the full workspace to confirm everything compiles cleanly:
+
+[94m[shell][0m $ echo "=== EXIT: done ==="
+Build passes cleanly for both crates (the `rayon` manifest warning is pre-existing in the untouched solver crate). Now let me run the full test suite. Note the existing t05 test spawns a nested `cargo test --workspace -- --skip t05_`, so this will take a while:
+
+[94m[shell][0m $ echo "=== EXIT: done ==="
+All tests pass (avbd-bevy: 4/4, avbd-solver: 63/63). The t05 nested run passed silently (captured by the child). Let me verify t16 specifically ran and passed in isolation (with verbose output) to be certain the physics simulation converges:
+
+[94m[shell][0m $ echo "=== EXIT: done ==="
+t16 passes in isolation. Now the critical end-to-end check: run the actual app for 30 seconds (expect exit 124 from timeout kill, not a crash/panic). A live display is available, so the window will render:
+
+[94m[shell][0m $ echo "=== EXIT CODE: ${PIPESTATUS[0]} ==="
+[94m[shell][0m $ tail -5 /tmp/avbd_run.log
+Exit code 124 (killed by timeout, not a crash), no panics, no NaNs — the app ran the full 30 seconds on the actual Vulkan GPU. Next, I'll update the progress file:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final sanity check — confirm no commits were made and only the intended files changed:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short && git log --oneline -3
+US-001 is complete. Summary of what was delivered:
+
+## Implementation
+- **`avbd-bevy/src/physics.rs`** (new) — `BodyHandle`/`SpringHandle` components mapping entities to solver bodies/springs; `SolverResource` (solver + fixed-timestep accumulator); `step_physics` (clamped accumulation, 1e-6 epsilon to avoid dropping a step on FP rounding); `update_transforms` (writes position/orientation to entity `Transform`s); `update_spring_lines` (repositions line segments via `Transform` — mesh data never mutated, since `insert_attribute` panics after render extraction). Includes the glam 0.33↔0.34 bridge functions.
+- **`avbd-bevy/src/scenes.rs`** (new) — `build_spring_chain`: same setup as the t15 solver test (fixed block at origin, two free blocks, springs 0-1 and 1-2, rest 2, stiffness 100), spawning one box per body and one line segment per spring in lockstep with the solver.
+- **`avbd-bevy/src/main.rs`** — registered `SpringChainPlugin` alongside `CorePlugin` (kept out of `CorePlugin::setup` so t05's "exactly 1 Mesh3d" assertion stays intact).
+
+## Verification
+| Check | Result |
+|---|---|
+| `cargo build --workspace` | ✅ clean (only pre-existing `rayon` warning in untouched solver crate) |
+| `cargo test --workspace` | ✅ all pass — avbd-bevy 4/4, avbd-solver 63/63; t16 passes in isolation |
+| `timeout 30 cargo run -p avbd-bevy` | ✅ exit 124 (timeout kill, not a crash), no panics, no NaNs, rendered on Vulkan (RTX 3080) |
+
+The chain stretches and settles to the expected equilibrium (d1 = 2.2, d2 = 2.1, block1 at (0, −2.2, 0), block2 at (0, −4.3, 0)) matching the C++/t15 reference.
+
+## Progress log
+- `.ralph-tui/progress.md` updated: reusable patterns added to the top **Codebase Patterns** section (mutable query iteration, `QueryState` test pattern, mesh-extraction constraint, PBR normal gotcha, glam bridge, resource/`Debug`, `Handle` cloning, t05 nested-cargo constraint) plus a `## 2026-12-04 - US-001` entry with what was implemented, files changed, learnings, and verification results.
+- No git commits were made (only the intended file changes are in the working tree).
+
+<promise>COMPLETE</promise>

@@ -74,6 +74,23 @@ Clone handles before reuse in spawn loops.
 as a child process, so new tests run under that invocation: keep them fast
 and never spawn cargo recursively.
 
+### glam 0.34: `Vec3::clamp` takes `Vec3` bounds, not scalars (US-002)
+`Vec3::clamp(min, max)` expects two `Vec3`s, so clamp to a scalar range with
+`v.clamp(Vec3::new(m, m, m), Vec3::new(M, M, M))` (error: "expected `Vec3`, found `f32`").
+
+### glam 0.34: `Mat3` has no `NEGATIVE_IDENTITY` or `columns` (US-002)
+Use `Mat3::IDENTITY * -1.0` for `-I`. There is no `columns` field (only public
+`m00..m22`); build/update columns with `Mat3::from_cols(c0, c1, c2)` or the fields.
+
+### Solver: `update_primal` accumulates the Hessian/RHS (US-002)
+`Force::update_primal` *adds* into the `&mut lhs_*`/`rhs_*` accumulators; it does
+not overwrite. In tests, use a fresh zeroed accumulator per call (redeclare the
+locals), otherwise a second body's contribution doubles the first.
+
+### Solver: gravity is applied along Y, not Z (US-002)
+`Solver` applies gravity as `Vec3::new(0, gravity, 0)` (Bevy Y-up), unlike the
+C++ reference (Z-up). Hanging/anchor tests must place bodies along −Y.
+
 ---
 
 ## 2026-12-04 - US-001
@@ -111,6 +128,31 @@ Verification:
 - `cargo build --workspace` — clean (only pre-existing `rayon` manifest warning in the untouched solver crate).
 - `cargo test --workspace` — all pass (avbd-bevy 4/4, avbd-solver 63/63; t16 passes in isolation).
 - `timeout 30 cargo run -p avbd-bevy` — exit code 124 (timeout kill, not a crash), no panics, no NaNs, renders on Vulkan (RTX 3080).
+
+---
+
+## 2026-12-04 - US-002
+
+What was implemented:
+- Ported the C++ ball-socket `Joint` force to `avbd-solver`: a `Joint` struct implementing the `Force` trait with the linear + angular constraint, infinite stiffness, augmented-Lagrangian penalty ramp, dual `lambda`, geometric stiffness, and fracture threshold — matching `joint.cpp` (savant117/avbd-demo3d) line-by-line.
+- Added `pub mod joint;` to `avbd-solver/src/forces/mod.rs`.
+- Added 19 `t17_` unit tests: torque-arm computation, world-anchored (no body A) case, `initialize` (constraint storage, penalty warmstart/clamp, lambda warmstart), `update_primal` (linear/angular Hessian + force stamps, geometric stiffness, opposite-sign bodies, skipping unrelated/zero-penalty bodies), `update_dual` (lambda + penalty ramp), fracture, object safety, and two full-solver integration tests (world-anchored hold under gravity + two-body connection).
+
+Files changed:
+- `avbd-solver/src/forces/joint.rs` (new)
+- `avbd-solver/src/forces/mod.rs` (added `pub mod joint;`)
+- `.ralph-tui/progress.md` (this entry + patterns)
+
+**Learnings:**
+- C++ `updateDual`/`updatePrimal` mutate `C` in place when stiffness is infinite, and the penalty ramp uses that *stabilized* C. In Rust I hoisted `let c = if is_infinite { c - c0 * alpha } else { c };` so both the lambda update and the ramp use the same value — matching C++.
+- The `quat - quat` reference convention is `(a * b.inverse()).xyz() * 2.0`; inlined as the `orientation_sub` free fn (solver.rs already has an identical one).
+- `geometricStiffnessBallSocket(k, v)` gives column `k` = `v` with its k-th component zeroed and the other columns = `-v[k]` on the diagonal; `diagonalize` uses the column *lengths* (`|col|`), not the diagonal entries — matters when hand-computing Hessian expectations.
+- Glam 0.34 gotchas: `Vec3::clamp` takes `Vec3` bounds (not scalars); `Mat3` has no `NEGATIVE_IDENTITY` (use `IDENTITY * -1.0`) and no `columns` field (use `from_cols`/public fields).
+- `update_primal` accumulates rather than overwrites, so tests need a fresh accumulator per call or values double-count.
+
+Verification:
+- `cargo build --workspace` — clean (only pre-existing `rayon` manifest warning in the untouched solver crate).
+- `cargo test --workspace` — all pass (avbd-bevy 4/4, avbd-solver 82/82 including the 19 new t17 tests).
 
 ---
 
