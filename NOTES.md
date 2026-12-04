@@ -34,7 +34,19 @@
   from RigidBody::new (Ix=(y^2+z^2)/12*m, Iy=(x^2+z^2)/12*m, Iz=(x^2+y^2)/12*m — C++ rigid.cpp mapping).
   Added 7 t11_ tests: Ix/Iy/Iz formulas, unit cube (1/6), density scaling, axis assignment on elongated
   box, helper-vs-constructor consistency. cargo build + cargo test green (37 solver + 3 bevy);
-  app ran 20s without crash (exit 124, RTX 3080 Vulkan). Next: t14 (Solver/step).
+  app ran 20s without crash (exit 124, RTX 3080 Vulkan). Next: t12 (Force trait).
+- t12 done: avbd-solver/src/force.rs — `Force` trait (`initialize`, `update_primal`,
+  `update_dual`), ported from the C++ `Force` struct (solver.h). Decisions:
+  * Forces store body INDICES (usize), not `&RigidBody` — a force cannot hold a ref into the
+    Vec it's stored in (self-referential borrow). So the solver passes the body list to the force.
+  * `update_primal` takes `bodies: &[RigidBody]` + `body_idx: usize` (Rust adaptation of the C++
+    `Rigid *body` pointer) so a force can resolve both bodies it acts on and pick the sign.
+  * Added `SolverParams { alpha, gamma, beta_lin, beta_ang }` (mirrors C++ `Solver` fields) passed
+    to `initialize`/`update_primal`/`update_dual` since C++ forces read them via `solver->`.
+  * `initialize -> bool` (false => remove force); `update_primal(&self, ...)`; `update_dual(&mut self, ...)`.
+  6 t12_ tests (initialize bool, stamp lhs/rhs, sign by body, skip unrelated body, dual receives
+  params, object-safe via Box<dyn Force>). cargo build + cargo test green (43 solver + 3 bevy);
+  app ran 20s without crash (exit 124, RTX 3080 Vulkan). Next: spring force, then Solver/step.
 
 ## Gotchas
 - Rust: `//!` inner doc comments must precede any item incl. `pub mod` (E0753).
