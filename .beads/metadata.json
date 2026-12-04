@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "physics",
+  "project_id": "0e5ce187-8e38-41c6-b724-819021fb7278"
+}
