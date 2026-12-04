@@ -98,6 +98,11 @@ impl Force for Spring {
         true
     }
 
+    fn constrained_to(&self, body_a: usize, body_b: usize) -> bool {
+        (self.body_a == body_a && self.body_b == body_b)
+            || (self.body_a == body_b && self.body_b == body_a)
+    }
+
     fn update_primal(
         &self,
         bodies: &[RigidBody],

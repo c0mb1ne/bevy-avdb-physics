@@ -8,7 +8,8 @@
 //! the C++ reference:
 //!
 //! ```text
-//! 1. Collision detection (broad phase)    [not yet ported — no Manifold force]
+//! 1. Collision detection (broad phase)    (naive O(n^2); creates a Manifold
+//!    for every overlapping bounding-sphere pair not already constrained)
 //! 2. Initialize + warmstart forces        (remove forces that report inactive)
 //! 3. Initialize + warmstart bodies        (inertial position, adaptive warmstart)
 //! 4. N-iteration sequential Gauss-Seidel primal loop (6x6 LDL^T solve per body)
@@ -30,6 +31,7 @@
 
 use crate::body::RigidBody;
 use crate::force::{Force, SolverParams};
+use crate::forces::manifold::Manifold;
 use crate::maths::{self, Mat3, Quat, Vec3};
 
 /// The AVBD solver: owns the bodies, the forces, and the step logic.
@@ -78,10 +80,24 @@ impl Solver {
     pub fn step(&mut self) {
         self.steps += 1;
         // 1. Broadphase collision detection.
-        //    TODO: not yet ported — there is no `Manifold` force yet. The C++
-        //    reference creates a `Manifold` for every pair of overlapping
-        //    bounding spheres here (naive O(n^2)).
-        //
+        //    Naive O(n^2) bounding-sphere overlap (half the space diagonal of
+        //    each box, C++ `Rigid::radius`): for every pair of overlapping
+        //    spheres that has no existing force between the two bodies, create
+        //    a new `Manifold`. A surviving manifold is itself a force, so the
+        //    `constrained_to` check keeps the existing manifold for a pair that
+        //    is still touching — its per-contact state (penalty, lambda, stick,
+        //    C0) persists across frames via the feature-key merge in
+        //    [`Manifold::initialize`].
+        for a in 0..self.bodies.len() {
+            for b in (a + 1)..self.bodies.len() {
+                let dp = self.bodies[a].position - self.bodies[b].position;
+                let r = self.bodies[a].radius + self.bodies[b].radius;
+                if dp.dot(dp) <= r * r && !self.forces.iter().any(|f| f.constrained_to(a, b)) {
+                    self.forces.push(Box::new(Manifold::new(a, b)));
+                }
+            }
+        }
+
         // 2. Initialize forces, dropping any that report inactive.
         //    (drain gives ownership of each Box so `initialize(&mut self, ..)`
         //    can be called; `Vec::retain` only hands out shared references)
@@ -250,6 +266,11 @@ mod tests {
     impl Force for MockActiveFlag {
         fn initialize(&mut self, _params: &SolverParams, _bodies: &[RigidBody]) -> bool {
             self.active
+        }
+
+        fn constrained_to(&self, _body_a: usize, _body_b: usize) -> bool {
+            // The mock acts on no specific pair of bodies.
+            false
         }
         fn update_primal(
             &self,
@@ -571,5 +592,110 @@ mod tests {
                     "step {}: block {} velocity too high: {:?}", step, i, body.velocity);
             }
         }
+    }
+
+    /// Count the forces connecting the pair `(body_a, body_b)` in the solver's
+    /// force list. The broad phase is the only thing that creates forces, and it
+    /// only ever creates a `Manifold`, so in these tests (which control the
+    /// initial force list) this count is the number of manifolds for the pair.
+    fn force_count_for_pair(solver: &Solver, body_a: usize, body_b: usize) -> usize {
+        solver.forces.iter().filter(|f| f.constrained_to(body_a, body_b)).count()
+    }
+
+    #[test]
+    fn t18_solver_broad_phase_creates_manifold_for_overlapping_pair() {
+        // Two unit cubes with a 0.1 penetration (B at y = 0.9): the broad
+        // phase (bounding-sphere overlap) must create a Manifold for the pair
+        // on the first step (C++ `new Manifold(this, bodyA, bodyB)`).
+        let body_a = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let body_b = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::new(0.0, 0.9, 0.0), Vec3::ZERO);
+        let mut solver = Solver::new(vec![body_a, body_b], vec![]);
+
+        solver.step();
+
+        // No forces were supplied, so the only force that can exist is the
+        // manifold created by the broad phase for the overlapping pair.
+        assert_eq!(solver.forces.len(), 1, "expected one manifold, got {}", solver.forces.len());
+        assert_eq!(force_count_for_pair(&solver, 0, 1), 1, "the manifold must connect the pair (0, 1)");
+    }
+
+    #[test]
+    fn t18_solver_broad_phase_ignores_non_overlapping_pairs() {
+        // Two cubes 5 units apart: well outside the sum of their bounding
+        // radii (each radius is half the space diagonal, sqrt(3)/2, so the
+        // sum is sqrt(3) ~= 1.732). No Manifold must be created.
+        let body_a = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let body_b = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO);
+        let mut solver = Solver::new(vec![body_a, body_b], vec![]);
+
+        solver.step();
+
+        assert!(solver.forces.is_empty(), "no manifold expected for a non-overlapping pair");
+    }
+
+    #[test]
+    fn t18_solver_broad_phase_skips_constrained_pairs() {
+        // Two overlapping cubes connected by a spring: the broad phase must not
+        // create a manifold for a pair that already has a force between them
+        // (C++ `!bodyA->constrainedTo(bodyB)`).
+        let body_a = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let body_b = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::new(0.0, 0.9, 0.0), Vec3::ZERO);
+        let bodies = vec![body_a, body_b];
+        let spring = Spring::new(&bodies, 0, 1, Vec3::ZERO, Vec3::ZERO, 100.0, 2.0);
+        let mut solver = Solver::new(bodies, vec![Box::new(spring)]);
+
+        solver.step();
+
+        // Exactly one force remains: the spring. If the broad phase had created
+        // a manifold for the (already constrained) pair, there would be two.
+        assert_eq!(solver.forces.len(), 1, "expected only the spring, got {}", solver.forces.len());
+        assert_eq!(force_count_for_pair(&solver, 0, 1), 1,
+            "a manifold must not be created for a constrained pair");
+    }
+
+    #[test]
+    fn t18_solver_manifold_persists_across_frames() {
+        // A cube resting on a fixed ground: the broad phase must keep the same
+        // manifold for the pair across frames — no duplicates are created
+        // (a surviving manifold is itself a force, so `constrained_to` skips
+        // the pair) and the manifold is not removed while the bodies are still
+        // in contact.
+        let ground = RigidBody::new(Vec3::new(10.0, 1.0, 10.0), 0.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let cube = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::new(0.0, 0.95, 0.0), Vec3::ZERO);
+        let mut solver = Solver::new(vec![ground, cube], vec![]);
+
+        for step in 0..10 {
+            solver.step();
+            // The pair (0, 1) must have exactly one force at every frame: the
+            // original manifold, never duplicated and never dropped.
+            assert_eq!(force_count_for_pair(&solver, 0, 1), 1,
+                "step {}: expected one manifold for the pair, got {}", step, force_count_for_pair(&solver, 0, 1));
+            assert_eq!(solver.forces.len(), 1, "step {}: expected exactly one force, got {}", step, solver.forces.len());
+        }
+
+        // The cube is still supported after the run.
+        assert!(solver.bodies[1].position.y > 0.5, "cube fell through the ground: {:?}", solver.bodies[1].position);
+        assert!(solver.bodies[1].position.y < 3.0, "cube flew away: {:?}", solver.bodies[1].position);
+    }
+
+    #[test]
+    fn t18_solver_manifold_removed_when_bodies_separate() {
+        // The manifold must be dropped when the pair stops touching: after the
+        // first step the bodies overlap and a manifold exists; once they are
+        // pulled apart the manifold's `initialize` reports inactive and the
+        // solver removes it.
+        let body_a = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let body_b = RigidBody::new(Vec3::new(1.0, 1.0, 1.0), 1.0, 0.5, Vec3::new(0.0, 0.9, 0.0), Vec3::ZERO);
+        let mut solver = Solver::new(vec![body_a, body_b], vec![]);
+
+        solver.step();
+        assert_eq!(force_count_for_pair(&solver, 0, 1), 1, "manifold expected while overlapping");
+
+        // Pull the bodies apart beyond the bounding-sphere radius.
+        solver.bodies[1].position = Vec3::new(0.0, 5.0, 0.0);
+        solver.step();
+
+        assert_eq!(force_count_for_pair(&solver, 0, 1), 0, "manifold should be removed after separation");
+        assert!(solver.forces.is_empty(), "no forces expected after separation");
     }
 }

@@ -192,6 +192,11 @@ impl Force for Joint {
         return !self.broken;
     }
 
+    fn constrained_to(&self, body_a: usize, body_b: usize) -> bool {
+        self.body_a == Some(body_a) && self.body_b == body_b
+            || self.body_a == Some(body_b) && self.body_b == body_a
+    }
+
     fn update_primal(
         &self,
         bodies: &[RigidBody],

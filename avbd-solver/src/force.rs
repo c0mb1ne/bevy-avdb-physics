@@ -83,6 +83,20 @@ pub trait Force: Send + Sync {
     /// be removed from the solver for this and subsequent steps.
     fn initialize(&mut self, params: &SolverParams, bodies: &[RigidBody]) -> bool;
 
+    /// Returns `true` if this force connects the bodies `body_a` and `body_b`
+    /// (in either order), i.e. the two bodies are constrained to each other by
+    /// this force.
+    ///
+    /// The broad phase uses this to avoid creating a contact manifold between
+    /// bodies that already have a force between them (e.g. bodies connected by
+    /// a joint or spring), and — because a surviving manifold is itself a force
+    /// — to keep the existing manifold for a pair that is still touching, so the
+    /// per-contact state persists across frames. Forces that connect exactly two
+    /// bodies must override this to report their body indices; a world-anchored
+    /// force (which connects a single body to the world) returns `false` for
+    /// every pair.
+    fn constrained_to(&self, body_a: usize, body_b: usize) -> bool;
+
     /// Stamp this force and its Hessian into the body's linear system.
     ///
     /// Called once per body per iteration. The solver accumulates the Hessian
@@ -159,6 +173,11 @@ mod tests {
     impl Force for MockForce {
         fn initialize(&mut self, _params: &SolverParams, _bodies: &[RigidBody]) -> bool {
             self.active
+        }
+
+        fn constrained_to(&self, body_a: usize, body_b: usize) -> bool {
+            (self.body_a == body_a && self.body_b == body_b)
+                || (self.body_a == body_b && self.body_b == body_a)
         }
 
         fn update_primal(

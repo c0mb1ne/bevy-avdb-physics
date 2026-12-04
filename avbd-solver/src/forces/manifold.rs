@@ -191,6 +191,11 @@ impl Force for Manifold {
         return !self.contacts.is_empty();
     }
 
+    fn constrained_to(&self, body_a: usize, body_b: usize) -> bool {
+        (self.body_a == body_a && self.body_b == body_b)
+            || (self.body_a == body_b && self.body_b == body_a)
+    }
+
     fn update_primal(
         &self,
         bodies: &[RigidBody],
@@ -810,5 +815,48 @@ mod tests {
         let box_pos = solver.bodies[1].position;
         assert!(box_pos.y > 0.5, "box fell through the ground: {:?}", box_pos);
         assert!(box_pos.y < 3.0, "box flew away: {:?}", box_pos);
+    }
+
+    /// US-026: contact-state persistence across frames.
+    ///
+    /// While two bodies stay in contact, the solver reuses the same `Manifold`
+    /// object across frames (the broad phase skips pairs that already have a
+    /// force, so no duplicate is created) and calls `initialize` on it every
+    /// frame. Each `initialize` must merge the new narrow-phase contacts with
+    /// the old ones by feature key, carrying over the per-contact state
+    /// (penalty, lambda, stick) instead of resetting it.
+    ///
+    /// A fresh contact starts with a zero penalty, which is clamped to
+    /// PENALTY_MIN (1.0) on the first `initialize`. A sentinel penalty of 500
+    /// injected before the second `initialize` decays to 500 * gamma = 499.5 —
+    /// the 400 floor cleanly distinguishes the persisted state from a fresh
+    /// contact (which would be ~1.0).
+    #[test]
+    fn t16_manifold_contact_state_persists_across_steps() {
+        let bodies = vec![
+            body(Vec3::ZERO, Quat::IDENTITY, 1.0),
+            body(Vec3::new(0.0, 0.9, 0.0), Quat::IDENTITY, 1.0),
+        ];
+        let mut m = Manifold::new(0, 1);
+
+        // Frame 1: the manifold initializes and finds 4 face-face contacts.
+        assert!(m.initialize(&params(), &bodies), "overlapping bodies must be active");
+        assert_eq!(m.contacts.len(), 4, "expected 4 contacts, got {}", m.contacts.len());
+
+        // Sentinel penalty: a freshly created contact would start at
+        // PENALTY_MIN (1.0) after its zero penalty is clamped.
+        for c in m.contacts.iter_mut() {
+            c.penalty = Vec3::new(500.0, 500.0, 500.0);
+        }
+
+        // Frame 2: the same manifold is re-initialized. The penalty must decay
+        // from the sentinel (500 * gamma = 499.5), not reset to PENALTY_MIN.
+        assert!(m.initialize(&params(), &bodies), "contact must remain active");
+        assert_eq!(m.contacts.len(), 4, "expected 4 contacts after re-init, got {}", m.contacts.len());
+        for c in &m.contacts {
+            // penalty = 500 * gamma (clamped) = 499.5; a fresh contact would be
+            // ~1.0. The 400 floor cleanly separates the two.
+            assert!(c.penalty.x > 400.0, "penalty.x = {} — contact state was not persisted", c.penalty.x);
+        }
     }
 }

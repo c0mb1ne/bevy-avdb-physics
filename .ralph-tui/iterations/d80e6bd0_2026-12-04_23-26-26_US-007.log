@@ -1,0 +1,199 @@
+# Iteration 2 Log
+
+## Metadata
+
+- **Task ID**: US-007
+- **Task Title**: Implement Manifold (contact) force (core)
+- **Description**: As a developer, I want a `Manifold` force implementing the core per-contact response — penalty + dual lambda, normal-force clamp (≥ 0), friction cone (|t| ≤ μ·n), stick detection, and the static/dynam...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T20:26:26.834Z
+- **Ended At**: 2026-12-04T21:01:22.402Z
+- **Duration**: 34m 55s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d -not -path '*/node_modules*' -not -path '*/.git...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src[0m
+[94m[shell][0m $ cat /home/combine/agent/physics/avbd-solver/Cargo.toml
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+Now let me look at the joint implementation (the most complex force, with the augmented Lagrangian pattern):
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now let me look for the C++ reference source of the manifold implementation (the repo is a port of `savant117/avbd-demo3d`):
+
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mSTICK|stick|friction|Friction[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/logs 2>/dev/null
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+Let me look at the collision.rs to understand the contact structures the manifold will consume:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ grep -n "pub struct Contact\|pub struct\b\|pub fn\|pub struct\|fn " /home/combine/agent/physics/avbd...
+Now let me fetch the C++ reference implementation of the manifold from the original repo:
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/solver.h[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/manifold.cpp[0m
+I have the C++ reference. Now let me check the `RigidBody` struct and the solver to understand the "initial" position fields:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+Now let me look at the solver's step loop to understand how forces are called:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me check the maths module for the helpers I'll need (transform, rotate, diagonal, skew, matrix ops):
+
+[94m[shell][0m $ grep -n "pub fn\|impl Mat3\|impl Vec3\|pub const\|pub fn " /home/combine/agent/physics/avbd-solver/s...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[shell][0m $ grep -n "pub struct Vec3\|pub struct Mat3\|pub struct Quat" /home/combine/agent/physics/avbd-solver/...
+Let me fetch the C++ `maths.h` to verify the matrix layout conventions:
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/maths.h[0m
+Now let me check `lib.rs` and how `collision.rs` is exported:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && git log --oneline -8 && git status --short | head -20
+[94m[shell][0m $ git diff --stat HEAD | tail -5
+The working tree is clean and US-007 is not yet implemented. Let me look at the existing collision tests to reuse known configurations for the manifold tests:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ cd /tmp/opencode && curl -sf https://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/man...
+[94m[read][0m [95m/tmp/opencode/manifold.cpp[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/tmp/opencode/solver.h[0m
+[94m[read][0m [95m/tmp/opencode/solver.cpp[0m
+[94m[shell][0m $ wc -l maths.h
+[94m[shell][0m $ cd /tmp/opencode && curl -sf https://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/mat...
+[94m[shell][0m $ cd /tmp/opencode && sed -n '59,130p' maths.h
+[94m[shell][0m $ 367,480p' maths.h
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && ls tasks/ && echo "=== grep US-007 in prd ===" && grep -n "US-007"...
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ find / -type d -name "glam*" 2>/dev/null | head
+[94m[shell][0m $ grep -n "pub fn row(" matrix.rs | head
+[94m[shell][0m $ grep -rn "from_rows" mat3.rs 2>/dev/null | head
+[94m[shell][0m $ grep -n "pub const fn from_rows\|pub fn from_rows\|pub fn row(" matrix3.rs 2>/dev/null | head
+[94m[shell][0m $ grep -rln "impl Mat3" . 2>/dev/null | head
+[94m[shell][0m $ grep -rn "Mat3" prelude.rs | head
+[94m[shell][0m $ grep -n "pub struct Mat3A\|pub type Mat3" f32/scalar/mat3a.rs f32/mat3.rs 2>/dev/null | head
+[94m[shell][0m $ grep -n "Mat3" f32/mod.rs 2>/dev/null | head -20
+[94m[shell][0m $ grep -rn "glam" /home/combine/agent/physics/avbd-solver/src/maths.rs | head
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.34.3/src && grep -n "pu...
+[94m[shell][0m $ grep -rn "deny\|warn(" avbd-solver/src/lib.rs avbd-solver/src/forces/*.rs 2>/dev/null | head
+I'll re-read the key reference files to get the exact details before writing the port.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/tmp/opencode/manifold.cpp[0m
+Now let me read the Rust files I need to port against.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /tmp/opencode && grep -n "PENALTY_MIN\|PENALTY_MAX\|COLLISION_MARGIN\|STICK_THRESH\|MAX_CONTACTS"...
+Let me check the C++ `Contact` struct and the rest of collision.rs for conventions.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[shell][0m $ grep -n "collide" solver.h
+Let me verify the C++ `quat - quat` operator to resolve a discrepancy about how the angular delta is computed.
+
+[94m[shell][0m $ cd /tmp/opencode && grep -n "operator-\|operator+\|quat operator\|quat &operator\|quat operator" mat...
+[94m[shell][0m $ cd /tmp/opencode && sed -n '264,290p' maths.h
+Confirmed: C++ `quat - quat` is `(a * inverse(b)).vec() * 2.0`, matching the existing `orientation_sub` helper in joint.rs/solver.rs. Let me check the collision test conventions and lib.rs module exports.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+I have the full C++ reference and all Rust context. Let me verify how the C++ solver dispatches `updatePrimal` per body (to get the body-skip guard right), then write the file.
+
+[94m[read][0m [95m/tmp/opencode/solver.cpp[0m
+The C++ solver only calls `updatePrimal` for each body's own forces (linked list), so it needs no guard — but the Rust solver iterates all forces per body, so I need the same skip guard as `joint.rs`. Now I have everything. Let me write the file.
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m "//! `Manifold` force — contact forces between two bodies.
+//!
+//! Ported from the C++ `Manifold` struct in `manifold.cpp`
+//! (savant117/avbd-demo3d, MIT — Copyright (c) 2026 Chris Giles), which uses
+... (34406 chars)"
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+The trait signatures match. Now let me verify the `RigidBody` fields, `collide` signature, and `Solver` API used in my tests.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m pattern: [96mpub (fn|struct|fn new) |pub (position|orientation|initial_lin|initial_ang|friction|velocity|angular_velocity)\b[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mpub fn (collide|new)|pub struct (CollisionResult|Contact)|pub basis|pub contacts|pub fn step|pub fn new|pub bodies[0m
+All APIs confirmed. Now register the module and build.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build 2>&1 | tail -40
+`box` is a reserved keyword. Rename to `cube`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m pattern: [96m\bbox\b[0m
+Only in comments/strings now. Rebuild:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build 2>&1 | tail -40
+Build passes (the `rayon` warning is pre-existing in Cargo.toml). Now run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test 2>&1 | tail -60
+The failure is in a bevy test `t05_workspace_cargo_test_succeeds`, which runs `cargo test` at the workspace root as a subprocess — the nested run failed on the solver lib tests. Let me see my manifold test results directly:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib 2>&1 | grep -E "^(test |failures|t...
+One failure: `t16_manifold_initialize_stores_contacts_and_warmstarts`. Let me see the details:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t16_manifold_initialize_stores_con...
+My implementation is correct — the test assertion was wrong. The margin is added to the **normal** component (`C0.x`), not the y component. Since the basis normal is row 0, `C0.x = margin + (normal·(xA−xB)) = 0.01 + (0,−1,0)·(0,0.1,0) = 0.01 − 0.1 = −0.09`, while the tangents `C0.y`/`C0.z` are 0. Let me fix the test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib 2>&1 | grep -E "test result|FAILED...
+All 105 solver tests pass (92 original + 13 new manifold tests). Now the full workspace test run, including the bevy test that shells out to `cargo test`:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test 2>&1 | grep -E "test result|FAILED|panicked|Running|err...
+All green: 6 bevy + 105 solver tests passing. Now update `.ralph-tui/progress.md`:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now I'll add reusable patterns to the `Codebase Patterns` section and append the US-007 section. First the patterns:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now append the US-007 section at the end of the file:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final verification — full workspace build + test to confirm everything is green:
+
+[94m[shell][0m $ cargo test 2>&1 | grep -E "test result|FAILED|error\["
+All done. Complete summary:
+
+## US-007: `Manifold` (contact) force — complete
+
+**Deliverable:** `avbd-solver/src/forces/manifold.rs` — a faithful port of the C++ `Manifold` (`savant117/avbd-demo3d`, MIT):
+
+- **`initialize`** — friction `√(fA·fB)`, narrow-phase `collide`, feature-key contact merging (carry over `c0`/`penalty`/`lambda`/`stick`; refresh `r_a`/`r_b` only when not sticking), `C0 = basis*(xA−xB) + (COLLISION_MARGIN, 0, 0)`, warmstart `lambda *= alpha·gamma`, penalty ramp clamped to `[1.0, 1e10]`; returns `!contacts.is_empty()`.
+- **`update_primal`** — per-contact Taylor `C`, `F = K·C + λ`, normal clamp `F[0] = min(F[0], 0)`, friction cone `|t| ≤ μ·n`, Hessian + RHS stamping with the processed body's Jacobian; skips unrelated bodies.
+- **`update_dual`** — `lambda = F`; ramps `penalty[0]` when `F[0] < 0`; ramps `penalty[1..2]` and sets `stick = |C[1..2]| < STICK_THRESH` **only inside** the within-cone branch — exactly matching the C++ branch structure.
+
+**Key conventions honored:**
+- Row-major C++ → column-major glam via `Mat3::from_rows` so `M·v` matches the reference (angular Jacobian rows = `cross(rWorld, basis.row(i))`).
+- Angular delta reuses the `orientation_sub` helper (`(a * b.inverse()).xyz() * 2.0`), matching C++ `quat - quat`.
+- Body indices (`usize`), `f32`, force stores indices not references.
+
+**13 new tests** (`t16_manifold_*`): state init, inactive-when-separated, contact storage + warmstart, feature-key merging, primal stamping, opposite signs per body, unrelated-body skip, normal+friction clamping, dual ramping, friction-cone sliding (stick unchanged), object safety, and a 200-step box-on-ground integration test (finite state, fixed ground, supported cube).
+
+**Validation:**
+- `cargo build`: passes
+- `cargo test`: **105 solver tests + 6 bevy tests, 0 failed** (all 92 pre-existing tests untouched and passing)
+- No git commits made
+
+**Docs:** appended the `## 2026-12-05 - US-007` section to `.ralph-tui/progress.md` (What was implemented / Files changed / Learnings:) and added 4 reusable patterns (row-major matrix conversion, `orientation_sub`, per-contact manifold state, friction-cone/stick branch structure) to the top `## Codebase Patterns` section.
+
+<promise>COMPLETE</promise>

@@ -12,6 +12,8 @@ after each iteration and it's included in prompts for context.
 - **Angular-delta helper (`orientation_sub`)** — C++ `quat - quat` is `(a * inverse(b)).vec() * 2.0`. Reuse the shared `orientation_sub(a, b) = (a * b.inverse()).xyz() * 2.0` helper (from `joint.rs`) in every force for the angular displacement from the start-of-step orientation; do not derive a new formula.
 - **Per-contact manifold state lives in the force, not the contact (`avbd-solver/src/forces/manifold.rs`)** — `Contact` (from `collide.rs`) holds only narrow-phase data (`feature_key`, `r_a`, `r_b`). The augmented-Lagrangian state (`c0`, `penalty`, `lambda`, `stick`) is computed during `initialize` and kept in the force's own `ManifoldContact`. Contacts are matched across frames by `feature_key`: carry over old state, but only refresh `r_a`/`r_b` when the contact was **not** sticking.
 - **Friction-cone + stick update (`avbd-solver/src/forces/manifold.rs`)** — clamp normal force `F[0] = min(F[0], 0)`; scale tangents to the cone `|t| ≤ μ·|n|` with `μ = sqrt(fA·fB)`. Critically, `stick` and the friction penalty ramp (`penalty[1..2]`) are updated **only inside** the `friction_scale ≤ bounds` block — while sliding they keep their previous values (port this exactly, don't hoist it out).
+- **Broad-phase persistence via `Force::constrained_to` (`avbd-solver/src/solver.rs`)** — the naive O(n²) broad phase creates a `Manifold` for every bounding-sphere-overlapping pair *unless* the pair already has a force: `!self.forces.iter().any(|f| f.constrained_to(a, b))`. A surviving manifold is itself a force, so this single check both reuses the existing manifold (its per-contact state persists via the feature-key merge in `initialize`) and avoids duplicates. `constrained_to` must check both body orders (`(a == x && b == y) || (a == y && b == x)`) because pairs are created with `a < b` but queried in arbitrary order.
+- **No `Box<dyn Force + Any>` — verify state via public API** — `Any` is not an auto trait, so `dyn Force + Any` is rejected (E0225); the solver's `Vec<Box<dyn Force>>` cannot be downcast. To test persistence at the solver level, count forces connecting a pair through the public `constrained_to` (count stays 1 across frames, never 2); to assert on internal per-contact state (penalty/lambda/stick), test the concrete type directly in its own `mod tests` where private fields are accessible.
 
 ---
 
@@ -58,4 +60,36 @@ after each iteration and it's included in prompts for context.
 - **The C++ reference is the source of truth for component layout.** My first `c0` assertion failed because I assumed the penetration lands in `c0.y`; in fact `C0.x` is the normal component (basis row 0) and the margin is added to `C0.x`. Always verify which axis holds the normal by tracing the basis rows, not by assuming world axes.
 - **`box` is a Rust reserved keyword** — cannot be used as a bare identifier in test code; use `cube` or `r#box`.
 - **The bevy test `t05_workspace_cargo_test_succeeds` shells out to `cargo test` at the workspace root**, so any solver test failure surfaces as a bevy test failure. The full `cargo test` (105 solver + 6 bevy) is the real gate.
+
+## 2026-12-05 - US-026
+
+### What was implemented
+- Wired the `Manifold` contact force into `Solver::step()` with a naive O(n²) broad phase (matching C++ `solver.cpp` lines 134–147): for every pair of bodies whose bounding spheres overlap (`dp·dp <= r_a·r_a` with each radius = half the space diagonal) and that has no existing force between them, a `Manifold` is created and pushed onto the force list.
+- Persistence: a surviving manifold is itself a force, so `constrained_to(a, b)` (order-insensitive, added to the `Force` trait) makes the broad phase reuse the existing manifold — no duplicates — while the feature-key merge in `Manifold::initialize` carries the per-contact state (`c0`, `penalty`, `lambda`, `stick`) across frames. When the pair separates, the manifold's `initialize` returns false and the solver drops it; it is recreated fresh on re-contact.
+- Added `constrained_to` to the `Force` trait and all implementors: `Manifold`, `Spring`, `Joint` (order-insensitive, handles the `Option<usize>` body_a), `MockForce`, and `MockActiveFlag` (returns `false`).
+- Added 6 unit tests:
+  - `t18_solver_broad_phase_creates_manifold_for_overlapping_pair` — overlapping pair gets exactly one force (the manifold) after one step.
+  - `t18_solver_broad_phase_ignores_non_overlapping_pairs` — 5-unit separation → no manifold.
+  - `t18_solver_broad_phase_skips_constrained_pairs` — a spring between the pair suppresses manifold creation.
+  - `t18_solver_manifold_persists_across_frames` — cube on fixed ground: the pair's force count stays exactly 1 over 10 steps (no duplicates, not dropped) and the cube remains supported.
+  - `t18_solver_manifold_removed_when_bodies_separate` — pulling the bodies apart drops the manifold.
+  - `t16_manifold_contact_state_persists_across_steps` — direct `Manifold` test: a sentinel penalty (500) injected between two `initialize` calls decays to 499.5 (500·γ) instead of resetting to PENALTY_MIN (1.0), proving the per-contact state is merged by feature key across frames.
+
+### Files changed
+- `avbd-solver/src/solver.rs` — broad phase in `step()` (replaced the TODO placeholder); `use crate::forces::manifold::Manifold`; updated module doc; new `t18_solver_*` tests + `force_count_for_pair` helper.
+- `avbd-solver/src/force.rs` — `constrained_to(body_a, body_b) -> bool` added to the `Force` trait (order-insensitive); `MockForce` implements it.
+- `avbd-solver/src/forces/manifold.rs` — `Manifold::constrained_to`; new `t16_manifold_contact_state_persists_across_steps` test.
+- `avbd-solver/src/forces/spring.rs`, `avbd-solver/src/forces/joint.rs` — `constrained_to` implementations.
+- `.ralph-tui/progress.md` — this section + two new codebase patterns.
+
+### Learnings
+- **`dyn Force + Any` is invalid** — `Any` is not an auto trait (E0225), so the solver's `Vec<Box<dyn Force>>` cannot be downcast to concrete types. Persistence is verified through the public API: count forces connecting a pair via `constrained_to` (must stay 1, never 2); internal state assertions belong in the concrete type's own test module.
+- **`RigidBody::new(size, density, friction, position, velocity)`** — the third argument is friction, not radius; the bounding radius is computed as half the space diagonal (`(size*0.5).length()`), so a unit cube has radius ≈ 0.866, not 0.5. Broad-phase overlap thresholds in tests must use this value (two unit cubes overlap up to ~1.732 center distance).
+- **The narrow phase has no margin** — `collide` returns contacts only for actual intersection (SAT `separation > 0.0` rejects); `COLLISION_MARGIN` (0.01) is applied only in `Manifold::initialize` via `C0 = basis*(xA−xB) + (margin, 0, 0)`, making the contact force a dead zone: force applies only when penetration exceeds the margin.
+- **Broad phase runs before initialization** — a manifold created by the broad phase in the same step is initialized immediately (the drain loop), so a fresh manifold can be created *and* dropped in one step if the bodies are within bounding-sphere distance but not actually intersecting.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 111 solver + 6 bevy = 117 passing, 0 failed (baseline was 105 + 6 = 111; the 6 new tests all pass).
+- No git commits made (engine commits automatically).
 
