@@ -49,7 +49,9 @@ fn setup(world: &mut World) {
         }),
     ));
 
-    // Static unit box, resting on the origin.
+    // Static unit box. Placed off to the side rather than at the origin so it
+    // does not sit on top of the box pile, which occupies the origin in the
+    // US-027 scene.
     // (Mesh and StandardMaterial are assets in 0.20, so add them to the asset
     // registry first; the handles are then stored on the entity.)
     let mesh = {
@@ -65,7 +67,7 @@ fn setup(world: &mut World) {
     };
     world.spawn((
         Mesh3d(mesh),
-        Transform::from_translation(Vec3::new(0.0, 0.5, 0.0)),
+        Transform::from_translation(Vec3::new(6.0, 0.5, 6.0)),
         MeshMaterial3d(material),
     ));
 }

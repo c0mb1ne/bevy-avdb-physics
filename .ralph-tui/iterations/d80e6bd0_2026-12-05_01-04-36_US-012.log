@@ -1,0 +1,94 @@
+# Iteration 8 Log
+
+## Metadata
+
+- **Task ID**: US-012
+- **Task Title**: Implement Solver::pick (OBB raycast)
+- **Description**: As a developer, I want a `Solver::pick` OBB raycast that finds the body a world ray hits first, so that the app can tell which body the user is pointing at.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T22:04:36.262Z
+- **Ended At**: 2026-12-04T22:12:59.229Z
+- **Duration**: 8m 22s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d -not -path '*/.git*' -not -path '*/target*' | h...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/.ralph-tui/ /home/combine/agent/physics/tasks 2>/dev/null
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ grep -n "pick" /home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-so...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ sed -n '100,200p' /home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy...
+[94m[shell][0m $ grep -rn "pick" /home/combine/agent/physics/avbd-solver /home/combine/agent/physics/avbd-bevy /home/...
+[94m[shell][0m $ cat /home/combine/agent/physics/avbd-solver/src/lib.rs
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[shell][0m $ find /home/combine/agent/physics -name "*.cpp" -o -name "*.h" | grep -v target | head
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[shell][0m $ find / -path /proc -prune -o -type d -name "avbd*" -print 2>/dev/null | grep -v "/home/combine/agent...
+[94m[shell][0m $ grep -rn "pick\|raycast\|RayCast" /tmp/opencode/*.cpp /tmp/opencode/*.h 2>/dev/null | head -20
+[94m[shell][0m $ sed -n '1,120p' /tmp/opencode/solver.cpp
+Found the C++ reference. Let me check the maths module for the `rotate` helper and look at how the solver's test module is structured.
+
+[94m[shell][0m $ grep -n "rotate\|conjugate" /home/combine/agent/physics/avbd-solver/src/maths.rs | head -20
+[94m[shell][0m $ wc -l /home/combine/agent/physics/avbd-solver/src/solver.rs
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+I have the full C++ reference for `pick`. Let me check the glam version and the end of the solver test module.
+
+[94m[shell][0m $ sed -n '950,979p' /home/combine/agent/physics/avbd-solver/src/solver.rs
+I have everything I need. Now I'll implement `Solver::pick` as a faithful port of the C++ reference, adding a `PickHit` result struct with body index, local hit point, and face normal.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now the unit tests. Let me append them to the end of the test module:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let's build and run the tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -15
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -B5 "E0425\|error\[" | head -3...
+The import line doesn't include `rotate`. Let me fix it:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "error|warning: unused|Fini...
+Build passes (only the pre-existing `rayon` unused-dep warning). Now the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -25
+All green. Let me confirm the bevy crate test count and that all 7 new pick tests ran:
+
+[94m[shell][0m $ cargo test -p avbd-solver t23 2>&1 | grep -E "test solver|test result"
+All tests pass — 129 solver (122 prior + 7 new) + 6 bevy. Now let me update the progress log with learnings and a new codebase pattern:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now append the US-012 section at the end of the progress log:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final verification — review the implemented code and run the full gate once more:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The implementation looks clean. Final gate run:
+
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "test result|error"
+All acceptance criteria are met. Summary of the work:
+
+## US-012 — `Solver::pick` (OBB raycast)
+
+**Implemented** in `avbd-solver/src/solver.rs` as a faithful port of the C++ reference (`Solver::pick` in `/tmp/opencode/solver.cpp`):
+- **`Solver::pick(&self, origin, dir) -> Option<PickHit>`** — for each body with `mass > 0` (statics skipped, matching C++), the ray is transformed into body-local space via `rotate(orientation.conjugate(), ...)`, then the standard OBB slab test runs (`t0`/`t1` per axis, `tEnter`/`tExit` clamping, miss when `tEnter > tExit`; axes with `|d[i]| < 1e-6` only check the origin is inside the slab). The closest body wins.
+- **`PickHit`** — `body` index, `local` hit point, and `normal` (outward normal of the struck face), both in the body's local frame (matching the C++ `local` out-parameter convention, which the drag interaction will convert to world space).
+- **`pick_face_normal`** helper handles the entry-face (ray from outside: `-sign(d[i])` along the axis) vs. exit-face (ray starting inside: no axis sets `tEnter`) cases.
+
+**Tests** — 7 new `t23_solver_pick_*` tests covering: unit-cube front face (exact point + normal), miss → `None`, a (2,1,1) cube rotated 90° about Y (local-frame transform + normal), ray origin inside the cube (C++ t=0 semantics), static-body skip, closest-body-wins, and parallel-axis rays.
+
+**Validation:**
+- `cargo build --workspace`: passes (only pre-existing `rayon` unused-dep warning)
+- `cargo test --workspace`: **129 solver + 6 bevy = 135 passing, 0 failed** (baseline 128; no existing tests touched)
+
+Progress log updated with the US-012 section and a new codebase pattern (notably the subtlety that `tEnter` is always ≥ 0, so a ray starting inside an OBB reports the ray origin as the hit point, not the exit face). No git commits made.
+
+<promise>COMPLETE</promise>

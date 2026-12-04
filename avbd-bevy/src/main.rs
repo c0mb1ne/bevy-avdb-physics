@@ -9,11 +9,16 @@
 //! t16: 3-block spring chain rendered from the AVBD solver (`SpringChainPlugin`);
 //!      the solver steps in a fixed-timestep `Update` system and writes each
 //!      body's transform; springs render as line segments between anchors.
-//! t19: 50-link pendulum is the app's scene (`PendulumPlugin`): fixed anchor,
-//!      48 unit links, heavy end ball (50,000× density), linear-only
-//!      infinite-stiffness joints; the solver steps on a fixed timestep with an
-//!      accumulation buffer (frame-rate independent), and joints render as line
-//!      segments between body centers.
+//! t19: 50-link pendulum scene (`PendulumPlugin`): fixed anchor, 48 unit links,
+//!      heavy end ball (50,000× density), linear-only infinite-stiffness joints;
+//!      the solver steps on a fixed timestep with an accumulation buffer
+//!      (frame-rate independent), and joints render as line segments between
+//!      body centers. Kept as a reference scene and verified headlessly (t19).
+//! US-027: box pile scene + drag interaction is the app's scene
+//! (`BoxPilePlugin`): a fixed ground, a 14-cube pyramid, and a ball dropped from
+//!      rest that collides with and settles on the pile. Left mouse drag picks a
+//!      body via `Solver::pick` and drives its velocity so the body follows the
+//!      cursor.
 //!
 //! Note: Bevy 0.20 API differences vs. 0.19 handled in `core_plugin.rs`:
 //! - Systems no longer take `&mut App`; use `&mut World` / `Commands` params.
@@ -26,19 +31,21 @@
 //!   (`Mesh::insert_attribute` panics with `MESH_EXTRACTED_ERROR`); update
 //!   dynamic lines via the entity `Transform` instead.
 
+mod box_pile;
 mod core_plugin;
 mod physics;
+#[allow(dead_code)]
 mod pendulum;
 mod scenes;
 
 use bevy::prelude::*;
+use box_pile::BoxPilePlugin;
 use core_plugin::CorePlugin;
-use pendulum::PendulumPlugin;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_plugins(CorePlugin)
-        .add_plugins(PendulumPlugin)
+        .add_plugins(BoxPilePlugin)
         .run();
 }
