@@ -38,6 +38,7 @@ use crate::forces::manifold::Manifold;
 use crate::maths::{self, rotate, Mat3, Quat, Vec3};
 
 use rayon::prelude::*;
+use std::collections::HashSet;
 
 /// The AVBD solver: owns the bodies, the forces, and the step logic.
 ///
@@ -65,6 +66,37 @@ pub struct Solver {
     pub params: SolverParams,
     /// Total number of times [`Solver::step`] has been called.
     pub steps: usize,
+}
+
+/// A per-body linear system stamped for the primal step.
+///
+/// This is the complete input the primal solve needs for a single body: the
+/// body's mass and current state (position, orientation) plus the 6x6 Hessian
+/// blocks and the force right-hand side, after every force has been stamped
+/// into them. The Hessian blocks use the lower-triangle convention that
+/// [`crate::maths::solve`] expects (`lhs_lin`/`lhs_ang` are read as lower
+/// triangles, `lhs_cross` is read in full).
+///
+/// The GPU primal step ([`crate::gpu::Gpu::primal_step`]) consumes these
+/// systems and runs the solve + delta application in parallel on the GPU; the
+/// CPU primal loop uses the same systems (see [`Solver::stamp_body_systems`]).
+pub struct BodySystem {
+    /// Mass of the body (0 for static / kinematic bodies, which get no update).
+    pub mass: f32,
+    /// Current linear position (center of mass).
+    pub position: Vec3,
+    /// Current orientation (unit quaternion).
+    pub orientation: Quat,
+    /// Linear-linear Hessian block (lower triangle is read).
+    pub lhs_lin: Mat3,
+    /// Angular-angular Hessian block (lower triangle is read).
+    pub lhs_ang: Mat3,
+    /// Angular x linear Hessian block (read in full).
+    pub lhs_cross: Mat3,
+    /// Linear force right-hand side.
+    pub rhs_lin: Vec3,
+    /// Angular force right-hand side.
+    pub rhs_ang: Vec3,
 }
 
 /// A hit reported by [`Solver::pick`]: the body the ray strikes first, the hit
@@ -130,6 +162,27 @@ impl Solver {
         self.step_impl(true);
     }
 
+    /// Stamp the per-body linear systems for the current primal step.
+    ///
+    /// This runs the force stamping on the CPU (forces are heterogeneous
+    /// `Box<dyn Force>`, so the stamping can't be moved to the GPU) and returns
+    /// the complete 6x6 system — Hessian blocks plus force right-hand side —
+    /// for every body, in body order. The returned [`BodySystem`]s are the only
+    /// input the GPU primal step needs to run the solve and delta application
+    /// (see [`crate::gpu::Gpu::primal_step`]).
+    ///
+    /// The body state is read as-is; this method does not mutate the solver.
+    pub fn stamp_body_systems(&self) -> Vec<BodySystem> {
+        let dt2 = self.dt * self.dt;
+        self.bodies
+            .iter()
+            .enumerate()
+            .map(|(body_idx, _)| {
+                stamp_body_system(&self.bodies, &self.forces, &self.params, body_idx, dt2)
+            })
+            .collect()
+    }
+
     /// Shared implementation of [`Solver::step`] / [`Solver::step_parallel`].
     ///
     /// `parallel_primal` selects whether the primal loop of each iteration
@@ -148,9 +201,24 @@ impl Solver {
         //    touching — its per-contact state (penalty, lambda, stick, C0)
         //    persists across frames via the feature-key merge in
         //    [`Manifold::initialize`].
+        //
+        //    The "already constrained" check is an O(1) hash-set lookup
+        //    (built once from the current forces' `body_indices`) instead of an
+        //    O(n_forces) linear scan per candidate pair: with many candidate
+        //    pairs and many forces the scan was O(n_pairs * n_forces) and
+        //    dominated the whole step on large scenes. For every force type
+        //    `constrained_to(a, b)` is equivalent to the normalized
+        //    `body_indices()` pair, so the set is an exact stand-in.
+        let mut existing_pairs: HashSet<(usize, usize)> = self.forces
+            .iter()
+            .filter_map(|f| f.body_indices())
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
         for (a, b) in broad_phase_hash(&self.bodies) {
-            if !self.forces.iter().any(|f| f.constrained_to(a, b)) {
+            // `broad_phase_hash` yields pairs with `a < b`.
+            if !existing_pairs.contains(&(a, b)) {
                 self.forces.push(Box::new(Manifold::new(a, b)));
+                existing_pairs.insert((a, b));
             }
         }
 
@@ -204,47 +272,23 @@ impl Solver {
     fn primal_iteration(&mut self) {
         let dt2 = self.dt * self.dt;
         for body_idx in 0..self.bodies.len() {
+            // Stamp this body's linear system (reads the bodies and forces).
+            let system = stamp_body_system(&self.bodies, &self.forces, &self.params, body_idx, dt2);
             // Skip static / kinematic bodies.
-            let mass = self.bodies[body_idx].mass;
-            if mass <= 0.0 {
+            if system.mass <= 0.0 {
                 continue;
-            }
-            // Read the body's current state into locals (all Copy types) so we
-            // can borrow self.bodies mutably for the write-back later.
-            let position = self.bodies[body_idx].position;
-            let inertial_lin = self.bodies[body_idx].inertial_lin;
-            let orientation = self.bodies[body_idx].orientation;
-            let inertial_ang = self.bodies[body_idx].inertial_ang;
-            let moment = self.bodies[body_idx].moment;
-
-            // Initialize the left and right hand sides of the linear system (Eqs. 5, 6).
-            let mlin = Mat3::from_diagonal(Vec3::new(mass, mass, mass));
-            let mang = Mat3::from_diagonal(Vec3::new(moment.x, moment.y, moment.z));
-            let mut lhs_lin = mlin / dt2;
-            let mut lhs_ang = mang / dt2;
-            let mut lhs_cross = Mat3::ZERO;
-            let mut rhs_lin = mlin / dt2 * (position - inertial_lin);
-            let mut rhs_ang = mang / dt2 * orientation_sub(orientation, inertial_ang);
-
-            // Stamp every force into the body's linear system. The force reads
-            // self.bodies immutably and is borrowed mutably from self.forces.
-            for force in self.forces.iter_mut() {
-                force.update_primal(
-                    &self.bodies,
-                    body_idx,
-                    &self.params,
-                    &mut lhs_lin,
-                    &mut lhs_ang,
-                    &mut lhs_cross,
-                    &mut rhs_lin,
-                    &mut rhs_ang,
-                );
             }
 
             // Solve the SPD linear system using LDL and apply the update (Eq. 4).
-            let (dx_lin, dx_ang) = maths::solve(lhs_lin, lhs_ang, lhs_cross, -rhs_lin, -rhs_ang);
+            let (dx_lin, dx_ang) = maths::solve(
+                system.lhs_lin,
+                system.lhs_ang,
+                system.lhs_cross,
+                -system.rhs_lin,
+                -system.rhs_ang,
+            );
             let body = &mut self.bodies[body_idx];
-            body.position = position + dx_lin;
+            body.position = system.position + dx_lin;
             body.orientation = quat_add_vec3(body.orientation, dx_ang);
         }
     }
@@ -467,33 +511,31 @@ fn orientation_sub(a: Quat, b: Quat) -> Vec3 {
     (a * b.inverse()).xyz() * 2.0
 }
 
-/// Compute the primal displacement `(dx_lin, dx_ang)` for a single body, given
-/// the current body state and the active forces.
+/// Stamp a single body's linear system for the primal step.
 ///
-/// This is the per-body work of the primal iteration: build the 6x6 Hessian /
-/// right-hand-side, stamp every force, solve with LDL^T, and return the update
-/// to apply. Static bodies (mass <= 0) yield a zero displacement. The same body
-/// is updated by the sequential loop ([`Solver::primal_iteration`]) and the
-/// parallel loop ([`Solver::primal_iteration_parallel`]); they differ only in
-/// which neighbor state each body reads.
-fn compute_body_delta(
+/// Reads the body's current state, initializes the 6x6 Hessian / right-hand-side
+/// (Eqs. 5, 6), and stamps every active force into them. Returns the complete
+/// [`BodySystem`] (mass, position, orientation, Hessian blocks, RHS) that the
+/// primal solve consumes. This is the per-body work shared by the sequential
+/// loop (`Solver::primal_iteration`), the parallel loop
+/// (`Solver::primal_iteration_parallel`) and the GPU primal step
+/// (`crate::gpu::Gpu::primal_step`); they differ only in which neighbor state
+/// each body reads.
+fn stamp_body_system(
     bodies: &[RigidBody],
     forces: &[Box<dyn Force>],
     params: &SolverParams,
     body_idx: usize,
     dt2: f32,
-) -> (Vec3, Vec3) {
-    // Skip static / kinematic bodies.
-    let mass = bodies[body_idx].mass;
-    if mass <= 0.0 {
-        return (Vec3::ZERO, Vec3::ZERO);
-    }
+) -> BodySystem {
     // Read the body's current state into locals (all Copy types).
-    let position = bodies[body_idx].position;
-    let inertial_lin = bodies[body_idx].inertial_lin;
-    let orientation = bodies[body_idx].orientation;
-    let inertial_ang = bodies[body_idx].inertial_ang;
-    let moment = bodies[body_idx].moment;
+    let body = &bodies[body_idx];
+    let mass = body.mass;
+    let position = body.position;
+    let inertial_lin = body.inertial_lin;
+    let orientation = body.orientation;
+    let inertial_ang = body.inertial_ang;
+    let moment = body.moment;
 
     // Initialize the left and right hand sides of the linear system (Eqs. 5, 6).
     let mlin = Mat3::from_diagonal(Vec3::new(mass, mass, mass));
@@ -519,8 +561,47 @@ fn compute_body_delta(
         );
     }
 
+    BodySystem {
+        mass,
+        position,
+        orientation,
+        lhs_lin,
+        lhs_ang,
+        lhs_cross,
+        rhs_lin,
+        rhs_ang,
+    }
+}
+
+/// Compute the primal displacement `(dx_lin, dx_ang)` for a single body, given
+/// the current body state and the active forces.
+///
+/// This is the per-body work of the parallel primal iteration: stamp the body's
+/// linear system ([`stamp_body_system`]), solve it with LDL^T, and return the
+/// update to apply. Static bodies (mass <= 0) yield a zero displacement. The
+/// same body is updated by the sequential loop ([`Solver::primal_iteration`])
+/// and the parallel loop ([`Solver::primal_iteration_parallel`]); they differ
+/// only in which neighbor state each body reads.
+fn compute_body_delta(
+    bodies: &[RigidBody],
+    forces: &[Box<dyn Force>],
+    params: &SolverParams,
+    body_idx: usize,
+    dt2: f32,
+) -> (Vec3, Vec3) {
+    let system = stamp_body_system(bodies, forces, params, body_idx, dt2);
+    // Skip static / kinematic bodies.
+    if system.mass <= 0.0 {
+        return (Vec3::ZERO, Vec3::ZERO);
+    }
     // Solve the SPD linear system using LDL and return the update (Eq. 4).
-    maths::solve(lhs_lin, lhs_ang, lhs_cross, -rhs_lin, -rhs_ang)
+    maths::solve(
+        system.lhs_lin,
+        system.lhs_ang,
+        system.lhs_cross,
+        -system.rhs_lin,
+        -system.rhs_ang,
+    )
 }
 
 /// Compute the inertial position (Eq 2): `position + velocity*dt + gravity*dt^2`.

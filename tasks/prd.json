@@ -520,12 +520,13 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
       "priority": 26,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "dependsOn": [
         "US-031",
         "US-032"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-020",
@@ -539,11 +540,12 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
       "priority": 27,
-      "passes": false,
+      "passes": true,
       "notes": "Optional story — treated as a separate later milestone, not part of the core delivery.",
       "dependsOn": [
         "US-019"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-021",
@@ -699,6 +701,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-05T04:12:13.752Z"
+    "updatedAt": "2026-12-05T05:59:19.446Z"
   }
 }

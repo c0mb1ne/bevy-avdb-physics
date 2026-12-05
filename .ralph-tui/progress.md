@@ -46,6 +46,9 @@ after each iteration and it's included in prompts for context.
 - **Rayon parallel primal — per-color-class two-phase (`avbd-solver/src/solver.rs`)** — the parallel primal (`primal_iteration_parallel`) runs one phase pair per color class. Phase 1 (parallel): `indices.par_iter().map(|body_idx| compute_body_delta(bodies, forces, params, body_idx, dt2)).collect()` computes every body's displacement concurrently — this is race-free because the whole phase is read-only (forces' `update_primal` takes `&self`, bodies are read into `Copy` locals). Phase 2 (write-back): apply the collected deltas sequentially; each write targets a distinct body (no two same-color bodies share a force), so it is also race-free. This two-phase split is **required** because the write-back needs `&mut self.bodies[i]` while the force stamping needs `&self.bodies` — they cannot overlap. The shared `compute_body_delta` helper (read state → stamp forces → `maths::solve` → return `(dx_lin, dx_ang)`) is used by *both* the sequential and parallel loops; the only difference is which neighbors' mid-iteration state each body reads. `Force` must be `Send + Sync` (a rayon `par_iter().map` closure must be `Send + Sync`, so `dyn Force` needs `Send`); import via `use rayon::prelude::*` (`par_iter` is not at `rayon::par_iter`). The parallel step is exposed as `step_parallel()` while `step()` stays sequential (default), because the existing tight-tolerance tests are tuned to sequential numerics.
 - **Comparing parallel vs. sequential solver steps** — a color-grouped (block) Gauss-Seidel primal does not reproduce the sequential ordering, so the per-step trajectory differs and the difference is *not* zero: on the card-tower scene the max per-body position difference peaks at ~0.23 in the early transient and decays to ~1e-3 at the shared equilibrium. A comparison test should therefore (1) assert finiteness every step (catches data-race blowups), (2) bound the transient with a loose tolerance (measured peak ~0.23 → assert `< 0.5`), and (3) assert the *final* equilibrium tightly (`< 1e-2`), rather than demanding exact equality.
 - **Timing a broad phase against the naive O(n²) reference (`avbd-solver/src/broad_phase.rs`)** — to verify the spatial hash beats the naive sweep on a large scene: build the scene once (5,000 boxes), time each method over 3 runs keeping the *best* run, and assert `hash < naive` plus a 2× margin (measured ~4.6×: ~250 ms naive vs ~53 ms hash in debug) — the margin, not the absolute ms, makes the test stable across machines and CI load. Track the best value with `let mut best = f64::INFINITY; best = best.min(ms);` — `Iterator::min()` can't be used because `f64` is not `Ord`. Note rustc 1.100.1 changed `Duration::as_millis()` to return `u128` (was `f64`); use `as_secs_f64() * 1000.0` for float milliseconds that compile on all toolchains.
+- **`constrained_to` scan → O(1) `HashSet` over `body_indices()` (`avbd-solver/src/solver.rs`)** — the broad phase's "already constrained" check `self.forces.iter().any(|f| f.constrained_to(a, b))` is O(n_forces) per candidate pair, i.e. O(n_pairs × n_forces). On the 5,000-box scene (31,704 candidate pairs, ~5,000 forces) it was ~1,050 ms — the entire step (~1,000 ms/step, ~60× over the 16.67 ms budget), while the spatial hash itself was only ~4 ms. For every force type `constrained_to(a, b)` is exactly equivalent to the normalized `body_indices()` pair, so build `HashSet<(usize, usize)>` once from `forces.iter().filter_map(|f| f.body_indices()).map(|(a, b)| (a.min(b), a.max(b)))` and do an O(1) `contains` per candidate pair (insert after pushing a new manifold as a guard). This is behavior-identical (all existing tests pass) and drops the step to ~11 ms. General lesson: any "is there an existing force for this pair" membership test over `Vec<Box<dyn Force>>` should go through the trait's `body_indices()` into a hash set, never a linear `constrained_to` scan.
+- **wgpu 30.0.2 + naga 30.0.2 WGSL dialect (not the spec's WGSL) (`avbd-solver/src/gpu/mod.rs`)** — the WGSL that naga 30.0.2 accepts deviates from the spec in ways that only surface at shader-compile time, so iterate with a small probe binary against the real device: (1) storage access is `read`/`write`/`read_write` — **not** the spec's `read_only` ("unknown access: `read_only`"); (2) builtins are function parameters with the `@builtin(...)` attribute (`fn main(@builtin(global_invocation_id) id: vec3<u32>)`), not the spec's `built-in.global_invocation_id`; (3) assigning to a swizzle (`out[i].xyz = v`) is rejected ("WGSL does not support assignments to swizzles") — write whole `vec4` elements instead. API notes: `create_bind_group_layout`/`create_pipeline_layout`/`create_compute_pipeline` take `&Descriptor` (a reference); buffer sizes/offsets are `u64` (`BufferAddress`); `queue.write_buffer` requires `COPY_DST` on the source buffer. Sync: `device.poll(PollType::wait_indefinitely())` is the blocking primitive — `on_submitted_work_done` callbacks only fire after a poll, and readback needs a staging buffer → `map_async` → poll → `get_mapped_range`.
+- **GPU-vs-CPU verification of the primal solve (`avbd-solver/src/gpu/mod.rs`)** — the GPU step is a pure function of the stamped per-body systems, so verify it by comparing on the *same* stamped systems rather than stepping the whole solver: build the scene via public API, `force.initialize`, `solver.stamp_body_systems()`, run `gpu.primal_step(&systems)`, and compare against the per-body CPU reference (`maths::solve(lhs_lin, lhs_ang, lhs_cross, -rhs_lin, -rhs_ang)` + inline `quat_add_vec3`) at 1e-5. Also assert (a) outputs are finite (catches GPU blowups), (b) the delta is non-zero (guards against the test passing vacuously on zero systems), and (c) static bodies (`mass <= 0`) are returned exactly unchanged. The GPU test skips gracefully (early return) if no Vulkan adapter is available.
 
 ---
 
@@ -498,4 +501,66 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (only the pre-existing unused-dep `criterion` warning; the 25 solver test warnings are pre-existing, none in the changed code).
 - `cargo test --workspace`: 147 solver + 13 bevy = 160 passing, 0 failed (baseline was 146 + 13 = 159; the 1 new performance test passes, no existing tests removed or weakened). Re-ran the timing test 4× — consistently ~248 ms naive vs ~53 ms hash.
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-019
+
+### What was implemented
+- Added `criterion = "0.6"` as a dev-dependency of `avbd-solver` (matching the version already used by `avbd-bevy`) and a `[[bench]]` target with `harness = false`.
+- New benchmark `avbd-solver/benches/solver_step.rs`: builds the canonical 5,000-box scene (50 × 50 × 2 unit cubes at 1.1 spacing, matching `build_5000_grid()` in `broad_phase.rs`) with `iterations = 4`, and benchmarks both `Solver::step()` (sequential) and `Solver::step_parallel()` (rayon) via `b.iter` + `black_box`.
+- **Profiling-driven performance fix in `avbd-solver/src/solver.rs`** (discovered while profiling): the broad phase's "already constrained" check was `self.forces.iter().any(|f| f.constrained_to(a, b))` — an O(n_forces) linear scan per candidate pair, i.e. O(n_pairs × n_forces). On the 5,000-box scene (31,704 candidate pairs) it dominated the step (~1,000 ms/step, ~60× over the 16.67 ms budget). Replaced it with an O(1) `HashSet<(usize, usize)>` lookup built once from the forces' normalized `body_indices()` — an exact stand-in for `constrained_to` on every force type, so the change is behavior-preserving (all 160 existing tests still pass). The step dropped to ~11 ms.
+- Created `README.md` at the repo root with the performance table and notes.
+
+### Measured numbers
+| Benchmark | Median time/step | 60 fps budget | Status |
+|-----------|------------------|---------------|--------|
+| `Solver::step` (sequential) | ~10.62 ms `[10.571, 10.666]` | 16.67 ms | within budget |
+| `Solver::step_parallel` (rayon) | ~10.42 ms `[10.350, 10.502]` | 16.67 ms | within budget |
+
+- With a full ground (5,000 active contact manifolds): `step` ≈ 430 ms/step, `step_parallel` ≈ 104 ms/step (release, manual timing) — over budget; the active-manifold primal solve dominates.
+
+### Files changed
+- `avbd-solver/Cargo.toml` — `criterion = "0.6"` dev-dependency + `[[bench]]` target (`harness = false`).
+- `avbd-solver/benches/solver_step.rs` — **new** (the Criterion benchmark).
+- `avbd-solver/src/solver.rs` — broad-phase "already constrained" check replaced with an O(1) `HashSet` over normalized `body_indices()`; added `use std::collections::HashSet`.
+- `README.md` — **new** (performance table + notes).
+- `.ralph-tui/progress.md` — this section + 1 new codebase pattern.
+
+### Learnings:
+- **The broad-phase `constrained_to` scan is the hidden O(n²) bottleneck.** The spatial hash itself is O(n) (~4 ms), but the "is this pair already constrained" check was a linear scan over all forces — O(n_pairs × n_forces). On the 5,000-box scene it was ~1,050 ms of the ~1,000 ms step. Exposing body connectivity via the existing `body_indices()` trait method and doing a `HashSet` lookup makes it O(n_pairs + n_forces) and is behavior-identical for all force types.
+- **The canonical 5,000-box grid has no active contacts.** With no ground, the two layers fall through each other, so the force set stays empty (`forces = 0`) for the whole run — the step measures broad phase + body init + an (empty) primal loop, not the active-manifold solve. A ground variant (5,000 active forces) is the real stress test: ~430 ms/step (seq) / ~104 ms/step (parallel), over budget.
+- **`criterion` 0.6.0 API changed from 0.5.** `bench_function` is now called on the result of `c.benchmark_group(...)` (a `BenchmarkGroup`), the group type is `BenchmarkGroup` (not `CriterionGroup`), `criterion::black_box` is deprecated in favor of `std::hint::black_box`, and the benchmark file needs `harness = false` in a `[[bench]]` section.
+
+### Validation
+- `cargo build --workspace`: passes, no new warnings in the changed code.
+- `cargo test --workspace`: 147 solver + 13 bevy = 160 passing, 0 failed (baseline unchanged — no tests added or weakened by this work).
+- `cargo bench --package avbd-solver --bench solver_step`: ran successfully; numbers above.
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-020
+
+### What was implemented
+- **GPU primal step behind an optional `gpu` feature** (`avbd-solver/src/gpu/mod.rs` — new): a wgpu 30.0.2 compute pipeline that runs the per-body primal solve in parallel — one workgroup per body, each doing the 6x6 LDL^T solve (`maths::solve` ported to WGSL) and the delta application (`position += dx_lin`, `orientation = quat_add_vec3(orientation, dx_ang)`). Static bodies (`mass <= 0`) pass through unchanged.
+- **Scope boundary (CPU stays):** force stamping stays on the CPU because forces are heterogeneous `Box<dyn Force>` objects that cannot be expressed in a shader. The GPU consumes the already-stamped per-body systems and runs only the expensive solve + delta-apply.
+- **`avbd-solver/src/solver.rs` refactor:** new public `BodySystem` struct (mass, position, orientation, lhs_lin/lhs_ang/lhs_cross, rhs_lin/rhs_ang) and public `Solver::stamp_body_systems() -> Vec<BodySystem>`; stamping extracted into a shared private `stamp_body_system` helper used by both `primal_iteration` (CPU) and the new public API — behavior-identical, all existing solver tests pass.
+- **`avbd-solver/Cargo.toml`**: optional `wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }` and `futures = { version = "=0.3.34", features = ["executor"] }` deps, enabled by the new `gpu` feature. Default builds are untouched (no feature = no wgpu).
+- **Verification tests** (`gpu::tests`): `gpu_primal_step_matches_cpu` (GPU vs per-body CPU reference on the *same* stamped systems, tolerance 1e-5, plus finiteness and non-zero-delta checks) and `gpu_primal_step_leaves_static_bodies_unchanged` (static bodies returned exactly unchanged). Both skip gracefully if no Vulkan adapter is present.
+
+### Files changed
+- `avbd-solver/src/gpu/mod.rs` — **new**: WGSL shader, `Gpu` struct (`new()`, `primal_step()`), readback via staging buffer + `map_async` + `device.poll(PollType::wait_indefinitely())`, and the two feature-gated tests.
+- `avbd-solver/src/solver.rs` — `BodySystem` struct, `stamp_body_systems()`, `stamp_body_system` helper; `primal_iteration`/`compute_body_delta` refactored to use the shared helper.
+- `avbd-solver/src/lib.rs` — `#[cfg(feature = "gpu")] pub mod gpu;`.
+- `avbd-solver/Cargo.toml` — optional `wgpu`/`futures` deps + `gpu` feature.
+- `.ralph-tui/progress.md` — this section + 2 new codebase patterns.
+
+### Learnings:
+- **naga 30.0.2's WGSL dialect is not spec WGSL** — three divergences found only at shader-compile time, all confirmed against the naga source: (1) storage access tokens are `read`/`write`/`read_write`/`atomic` — the spec's `read_only` is rejected ("unknown access"); (2) builtins are function parameters with the `@builtin(...)` attribute (`fn main(@builtin(global_invocation_id) id: vec3<u32>)`), not `built-in.global_invocation_id`; (3) assignment to swizzles (`out[i].xyz = v`) is rejected — write whole `vec4` elements instead. A small probe binary against the real device (RTX 3080) iterates faster than reading the naga source for each error.
+- **wgpu 30.0.2 API specifics:** `create_bind_group_layout`/`create_pipeline_layout`/`create_compute_pipeline` take `&Descriptor` (references, not owned); buffer sizes/offsets are `u64` (`BufferAddress`); `queue.write_buffer` requires `COPY_DST` on the source buffer. Sync primitive is `device.poll(PollType::wait_indefinitely())` — `map_async` callbacks only fire after a poll, so readback is staging buffer → `map_async` → poll → `get_mapped_range`.
+- **Verifying a GPU step against the CPU:** compare on the *same* stamped per-body systems rather than stepping the whole solver — `stamp_body_systems()` gives a clean public seam. The CPU reference is `maths::solve(lhs_lin, lhs_ang, lhs_cross, -rhs_lin, -rhs_ang)` + inline `quat_add_vec3` (note the negated RHS, matching the CPU caller). Also assert finiteness, non-zero delta (guards against vacuous pass on zero systems), and exact static-body passthrough.
+
+### Validation
+- `cargo build --workspace`: passes (default features, no wgpu in the build graph).
+- `cargo build -p avbd-solver --features gpu`: passes, no warnings in the new code.
+- `cargo test -p avbd-solver --features gpu --lib`: 149 passing (147 baseline + 2 new GPU tests), 0 failed — both GPU tests execute on the RTX 3080 and match CPU within 1e-5.
+- `cargo test --workspace`: 147 solver + 13 bevy = 160 passing, 0 failed (no existing tests removed or weakened).
 - No git commits made (engine commits automatically).

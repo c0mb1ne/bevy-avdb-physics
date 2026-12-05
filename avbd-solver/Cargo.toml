@@ -7,3 +7,21 @@ description = "AVBD (Augmented Vertex Block Descent) primal position-based rigid
 [dependencies]
 glam = "0.34"
 rayon = "1.12"
+# Optional GPU port (see the `gpu` feature). wgpu is pinned to the exact
+# version already in the workspace lockfile (via bevy 0.20.1) so the dep is
+# fully cached and does not introduce a version conflict.
+wgpu = { version = "=30.0.2", optional = true, default-features = false, features = ["std", "vulkan", "wgsl"] }
+# Block on wgpu's async API (instance/device creation). Only needed for the
+# GPU port, so it is optional and enabled by the `gpu` feature.
+futures = { version = "=0.3.34", optional = true, features = ["executor"] }
+
+[features]
+# Enable the GPU primal step (wgpu-based, separate from the CPU solver).
+gpu = ["dep:wgpu", "dep:futures"]
+
+[dev-dependencies]
+criterion = "0.6"
+
+[[bench]]
+name = "solver_step"
+harness = false
