@@ -336,9 +336,12 @@ impl Force for Joint {
             }
 
             // Update the penalty parameter and clamp to material stiffness if
-            // we are within the force bounds (Eq. 16)
-            let p = self.penalty_lin;
-            self.penalty_lin = Self::ramp_penalty(p, c, params.beta_lin, self.stiffness_lin);
+            // we are within the force bounds (Eq. 16). In VBD mode the penalty
+            // is held fixed (no ramp) — the non-augmented base method.
+            if !params.vbd_mode {
+                let p = self.penalty_lin;
+                self.penalty_lin = Self::ramp_penalty(p, c, params.beta_lin, self.stiffness_lin);
+            }
         }
 
         // Angular constraint
@@ -366,9 +369,12 @@ impl Force for Joint {
             }
 
             // Update the penalty parameter and clamp to material stiffness if
-            // we are within the force bounds (Eq. 16)
-            let p = self.penalty_ang;
-            self.penalty_ang = Self::ramp_penalty(p, c, params.beta_ang, self.stiffness_ang);
+            // we are within the force bounds (Eq. 16). In VBD mode the penalty
+            // is held fixed (no ramp) — the non-augmented base method.
+            if !params.vbd_mode {
+                let p = self.penalty_ang;
+                self.penalty_ang = Self::ramp_penalty(p, c, params.beta_ang, self.stiffness_ang);
+            }
         }
 
         // Fracture test
@@ -379,6 +385,18 @@ impl Force for Joint {
             self.lambda_ang = Vec3::ZERO;
             self.broken = true;
         }
+    }
+
+    fn constraint_error(&self, bodies: &[RigidBody]) -> f32 {
+        // Distance between the two attachment points in world space — the
+        // linear joint constraint violation (0 when the joint is satisfied).
+        let body_b = &bodies[self.body_b];
+        let p_b = maths::transform(body_b.position, body_b.orientation, self.r_b);
+        let p_a = match self.body_a {
+            Some(a) => maths::transform(bodies[a].position, bodies[a].orientation, self.r_a),
+            None => self.r_a,
+        };
+        (p_a - p_b).length()
     }
 }
 
@@ -435,6 +453,7 @@ mod tests {
             gamma: 0.999,
             beta_lin: 10000.0,
             beta_ang: 100.0,
+            vbd_mode: false,
         }
     }
 

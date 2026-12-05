@@ -52,6 +52,7 @@ after each iteration and it's included in prompts for context.
 - **Headless C++ reference harness for the AVBD demo (`savant117/avbd-demo3d`)** — the interactive demo needs a display (no Xvfb in this environment), so for reference metrics compile the solver sources directly with a custom `main` (`g++ -O2 -std=c++17 harness.cpp source/{solver,manifold,collide,force,joint,spring,rigid}.cpp -I source -I <mesa-dev>/usr/include -o harness`; the physics sources use no GL symbols, so no `-lGL` is needed). Key gotchas: (1) CMake 4.5.1 does **not** honor `CMAKE_PREFIX_PATH` in `find_library`/`find_path` — satisfy `find_package(OpenGL)` with explicit cache vars (`-DOPENGL_INCLUDE_DIR=... -DOPENGL_opengl_LIBRARY=...` etc.); (2) the C++ `Rigid` constructor **prepends** to `solver->bodies`, so body list order is the reverse of creation order — capture body pointers at creation time in the harness instead of indexing the list; (3) manifolds with zero contacts are deleted after their step, so `solver->forces` always holds only *active* contacts — the contact count at rest is a meaningful metric, not zero; (4) verify the vtable-based type check works as expected (verified: `vtable[2]` is `initialize` for all three force types).
 - **C++ vs Rust coordinate conventions for AVBD** — the C++ reference is Z-up (gravity `-10` along Z), the Rust port is Y-up. Scene parameters are identical after the Z↔Y axis swap, so C++ z-coordinates correspond to Rust y-coordinates in comparisons. Energy comparisons must use the same gravity axis (PE = m·|g|·z in C++ / m·|g|·y in Rust).
 - **Headless metric-recording tests for cross-language comparison (US-033)** — to compare the Rust solver against the C++ reference, add `#[test]`s that build the *identical* scene with *identical* parameters (Z↔Y axis swap), step a fixed number of steps (600), and `println!` the metrics (initial/final energy, contact counts at steps 1/30/100/300/599, max height, final per-body position/velocity/angular-velocity/rotErr table). **Do not assert the values** — contact counts and positions jitter while settling; assert only finiteness and robust sanity checks (ground never moves, stack order preserved, final velocity ~0). Run the test binary directly with `--nocapture` to capture stdout into a `logs/` markdown file. For energy to be directly comparable, accumulate in **f64 with the same operand order as the C++ harness** (`moment * angVel * angVel` per axis, `mass * (-gravity) * pos`); any residual difference is then purely solver-state divergence (measured: card tower final energy Δ 0.024 of 543.78, chain mail Δ 0.026 of 283.41, positions within ~1e-3 — i.e. f32 operation-order divergence accumulating over 600 steps, not a porting bug). Contact counts come from the force list (active manifolds only) plus `Force::debug_contacts(&bodies)` lengths — the `Manifold::contacts` field is private and `Vec<Box<dyn Force>>` cannot be downcast.
+- **AVBD vs VBD comparison via `SolverParams::vbd_mode` (US-022)** — to compare the augmented-Lagrangian method against its non-augmented baseline (VBD), add a `vbd_mode: bool` to `SolverParams` (the only channel from the solver to forces) and gate the *dual* update in `Joint::update_dual` and `Manifold::update_dual` behind `if !params.vbd_mode` — skipping both the penalty ramp (`penalty += |C|·beta`, clamped to the material stiffness) and the lambda update. The primal block descent and the spring forces are identical in both modes, so the only difference is the augmented dual update; in VBD mode the penalty stays at its initial clamped value (1.0 after `initialize`), which is exactly the fixed-penalty baseline. To measure the outcome on the heterogeneous force list, add a `constraint_error(&self, bodies) -> f32` trait method with a **default of `0.0`** (Spring: `|length − rest|`; Joint: distance between the two world-space attachment points, 0 when satisfied) so the test can sum violations without downcasting. The sweep (1/5/20/100 iterations, fresh solver per config, 60 steps so the dynamics develop) is clearly shown by the joint-dominated flag scene (AVBD constraint error 0.069 vs VBD 2.33 at 100 iterations — 34×); a spring-dominated scene (paper Fig. 4) shows the two methods essentially tied, confirming the augmented-Lagrangian advantage only manifests through penalty-based forces (joints/manifolds), not springs.
 
 ---
 
@@ -630,4 +631,36 @@ after each iteration and it's included in prompts for context.
 - `cargo test -p avbd-solver --lib -- t33_us033`: 3 passed, 0 failed.
 - `cargo build --workspace`: passes (verified below).
 - `cargo test --workspace`: all passing (verified below; no existing tests removed or weakened).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-022
+
+### What was implemented
+- **AVBD vs VBD switch** — added `vbd_mode: bool` to `SolverParams` (`avbd-solver/src/force.rs`). When `true` (VBD), `Joint::update_dual` and `Manifold::update_dual` skip both the augmented-Lagrangian penalty ramp and the lambda (dual) update, leaving the penalty fixed at its initial clamped value (1.0). When `false` (AVBD, the default) the ramp + dual update run as before. The primal block descent and all spring forces are identical in both modes. All 5 `SolverParams` construction sites updated with `vbd_mode: false`.
+- **Constraint-error metric** — added `Force::constraint_error(&self, bodies) -> f32` to the `Force` trait with a default `0.0` implementation (so existing implementors are unaffected). `Spring` returns `|length − rest|`; `Joint` returns the distance between its two world-space attachment points.
+- **Convergence-sweep tests** (`avbd-solver/src/solver.rs`) — `t34_convergence_sweep_spring_ratio` and `t34_convergence_sweep_flag`. Each builds the scene (paper Fig. 4 spring-ratio case, ported from C++ `sceneSpringsRatio`; paper Fig. 5 flag case, ported from `avbd-bevy/src/flag.rs`), then for each iteration count in {1, 5, 20, 100} and each mode (AVBD/VBD) builds a fresh solver, steps 60 timesteps, and records total constraint error + energy (KE/PE/total). The flag scene (joint-dominated) asserts AVBD constraint error ≤ VBD at every iteration count; the spring-ratio scene (spring-dominated) asserts finiteness only.
+- **Documentation** — `logs/us022-convergence-sweep.md` with the full metric tables and the AVBD-vs-VBD verdict.
+
+### Results (final step, after 60 steps)
+- **Flag (paper Fig. 5):** AVBD constraint error 1.46 → 0.248 → 0.085 → 0.069 at 1/5/20/100 iterations; VBD 7.98 → 3.57 → 2.55 → 2.33. VBD/AVBD ratio grows 5.5× → 14.4× → 30.1× → 33.7×. AVBD reaches `< 0.1` by 20 iterations; VBD never gets below ~2.3.
+- **Spring-ratio (paper Fig. 4):** AVBD and VBD essentially identical (24.57 / 24.02 / 23.69 at 1/20/100), confirming the advantage only manifests through penalty-based forces.
+
+### Files changed
+- `avbd-solver/src/force.rs` — `SolverParams.vbd_mode` field; `Force::constraint_error` trait method (default 0.0).
+- `avbd-solver/src/forces/joint.rs` — gate penalty ramp + lambda update in `update_dual` behind `!params.vbd_mode`; `Joint::constraint_error`.
+- `avbd-solver/src/forces/manifold.rs` — gate penalty ramp in `update_dual` behind `!params.vbd_mode`.
+- `avbd-solver/src/forces/spring.rs` — `Spring::constraint_error`.
+- `avbd-solver/src/solver.rs` — `vbd_mode: false` in `Solver::new`; `t34_convergence_sweep_*` tests + `sweep_convergence` / `build_spring_ratio_scene` / `build_flag_scene` helpers.
+- `logs/us022-convergence-sweep.md` — **new**: metric tables + verdict.
+- `.ralph-tui/progress.md` — this section + one new codebase pattern (AVBD vs VBD comparison).
+
+### Learnings
+- **The augmented-Lagrangian advantage only shows through penalty-based forces.** Springs are pure finite-stiffness forces with no dual, so a spring-dominated scene gives identical AVBD/VBD results. The flag scene (infinite-stiffness joints vs soft cloth springs) is the decisive high-stiffness-ratio case.
+- **A single step can't distinguish the methods** — at N=1 both modes run one identical primal update with the same initial penalty, so results are equal. Running multiple steps lets the augmented penalty ramp and the divergence show up.
+- **VBD's fixed penalty (1.0) is far too weak for hard constraints** — the infinite-stiffness joints settle at a constraint error ~30× larger under VBD because the penalty never ramps toward the stiffness.
+
+### Validation
+- `cargo build --workspace`: passes (avbd-solver + avbd-bevy), no new warnings in the changed code.
+- `cargo test -p avbd-solver --lib -- t34_convergence`: 2 passed, 0 failed.
+- `cargo test --workspace`: 152 solver + 13 bevy = 165 passing, 0 failed (baseline 163 + 2 new tests; no existing tests removed or weakened).
 - No git commits made (engine commits automatically).

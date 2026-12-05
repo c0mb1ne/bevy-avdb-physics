@@ -344,13 +344,17 @@ impl Force for Manifold {
             contact.lambda = f;
 
             // Update the penalty parameter and clamp to material stiffness if we are within
-            // the force bounds (Eq. 16)
-            if f.x < 0.0 {
-                contact.penalty.x = (contact.penalty.x + params.beta_lin * c.x.abs()).min(PENALTY_MAX);
+            // the force bounds (Eq. 16). In VBD mode the penalty is held fixed (no ramp).
+            if !params.vbd_mode {
+                if f.x < 0.0 {
+                    contact.penalty.x = (contact.penalty.x + params.beta_lin * c.x.abs()).min(PENALTY_MAX);
+                }
+                if friction_scale <= bounds {
+                    contact.penalty.y = (contact.penalty.y + params.beta_lin * c.y.abs()).min(PENALTY_MAX);
+                    contact.penalty.z = (contact.penalty.z + params.beta_lin * c.z.abs()).min(PENALTY_MAX);
+                }
             }
             if friction_scale <= bounds {
-                contact.penalty.y = (contact.penalty.y + params.beta_lin * c.y.abs()).min(PENALTY_MAX);
-                contact.penalty.z = (contact.penalty.z + params.beta_lin * c.z.abs()).min(PENALTY_MAX);
                 contact.stick = Vec3::new(c.y, c.z, 0.0).length() < STICK_THRESH;
             }
         }
@@ -409,6 +413,7 @@ mod tests {
             gamma: 0.999,
             beta_lin: 10000.0,
             beta_ang: 100.0,
+            vbd_mode: false,
         }
     }
 

@@ -60,6 +60,12 @@ pub struct SolverParams {
     pub beta_lin: f32,
     /// Penalty ramping parameter for angular constraints.
     pub beta_ang: f32,
+    /// When `true`, run in VBD (vanilla vertex block descent) mode: the
+    /// augmented-Lagrangian penalty is NOT ramped during the dual update, so it
+    /// stays fixed at its (clamped) initial value. This is the non-augmented base
+    /// method, used to compare against AVBD (the default). The primal block
+    /// descent itself is unchanged between the two modes.
+    pub vbd_mode: bool,
 }
 
 /// A single contact for debug drawing, expressed in world space.
@@ -164,6 +170,17 @@ pub trait Force: Send + Sync {
     /// Called once per force per iteration.
     fn update_dual(&mut self, params: &SolverParams, bodies: &[RigidBody]);
 
+    /// Return the magnitude of this force's constraint violation for the current
+    /// body configuration, in the force's natural units: a spring returns the
+    /// absolute distance from its rest length, a joint returns the distance
+    /// between its two attachment points. Forces without a meaningful constraint
+    /// error return `0.0` by default.
+    ///
+    /// Used to record convergence metrics (US-022).
+    fn constraint_error(&self, _bodies: &[RigidBody]) -> f32 {
+        0.0
+    }
+
     /// Return this force's contact data in world space, for debug drawing.
     ///
     /// Only contact forces (e.g. the `Manifold` contact force) have contacts;
@@ -261,6 +278,7 @@ mod tests {
             gamma: 0.999,
             beta_lin: 10000.0,
             beta_ang: 100.0,
+            vbd_mode: false,
         }
     }
 

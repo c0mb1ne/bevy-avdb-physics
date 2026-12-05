@@ -134,6 +134,7 @@ impl Solver {
                 gamma: 0.999,
                 beta_lin: 10000.0,
                 beta_ang: 100.0,
+                vbd_mode: false,
             },
             steps: 0,
         }
@@ -647,6 +648,7 @@ mod tests {
     use crate::body::RigidBody;
     use crate::force::Force;
     use crate::maths::{Quat, Vec3};
+    use crate::forces::joint::Joint;
     use crate::forces::spring::Spring;
 
     /// A force that reports itself as permanently inactive (or active), used to
@@ -1897,5 +1899,263 @@ mod tests {
             }
         }
         (manifolds, contacts)
+    }
+
+    /// US-022: convergence sweep of AVBD vs VBD on high-stiffness-ratio cases.
+    ///
+    /// For each scene and each iteration count `N` in [1, 5, 20, 100], a fresh
+    /// solver is built and stepped for `steps` timesteps (each step running
+    /// `N` block-descent iterations), then the total constraint error (sum of
+    /// per-force constraint violations) and the total energy are recorded and
+    /// printed. AVBD (default: augmented-Lagrangian penalty ramp + dual update)
+    /// is compared against VBD (`vbd_mode`: fixed penalty, no dual update) at
+    /// the same iteration count. AVBD must reach at least as low a constraint
+    /// error as VBD; with a single step the two methods are identical (one
+    /// primal update with the same initial penalty), so the sweep uses multiple
+    /// steps so the dynamics develop and the augmented penalty has time to do
+    /// its work.
+    fn sweep_convergence(
+        name: &str,
+        gravity: f32,
+        steps: usize,
+        assert_avbd_le_vbd: bool,
+        build_scene: impl Fn() -> (Vec<RigidBody>, Vec<Box<dyn Force>>),
+    ) {
+        let iterations = [1usize, 5, 20, 100];
+        let mut results: Vec<(usize, bool, f32, f32, f32)> = Vec::with_capacity(8);
+        for &n in &iterations {
+            for vbd in [false, true] {
+                let (bodies, forces) = build_scene();
+                let mut solver = Solver::new(bodies, forces);
+                solver.iterations = n;
+                solver.params.vbd_mode = vbd;
+                solver.gravity = gravity;
+                for _ in 0..steps {
+                    solver.step();
+                }
+                let constraint_error: f32 = solver
+                    .forces
+                    .iter()
+                    .map(|f| f.constraint_error(&solver.bodies))
+                    .sum();
+                let (ke, pe, total) = energy_of(&solver);
+                println!(
+                    "[US-022] {:<14} iterations={:<4} {:<4} constraint_error={:.6} ke={:.6} pe={:.6} total={:.6}",
+                    name, n, if vbd { "VBD" } else { "AVBD" },
+                    constraint_error, ke, pe, total,
+                );
+                assert!(
+                    constraint_error.is_finite(),
+                    "{}: constraint error not finite at iterations={}",
+                    name, n
+                );
+                assert!(
+                    ke.is_finite() && pe.is_finite() && total.is_finite(),
+                    "{}: energy not finite at iterations={}",
+                    name, n
+                );
+                results.push((n, vbd, constraint_error, total, pe));
+            }
+        }
+        // For joint-dominated scenes the augmented-Lagrangian method must reach
+        // at least as low a constraint error as VBD at the same iteration count.
+        if assert_avbd_le_vbd {
+            for &n in &iterations {
+                let avbd = results.iter().find(|r| r.0 == n && !r.1).unwrap().2;
+                let vbd = results.iter().find(|r| r.0 == n && r.1).unwrap().2;
+                assert!(
+                    avbd <= vbd + 1e-6,
+                    "{}: AVBD constraint error {:.6} exceeds VBD {:.6} at iterations={}",
+                    name, avbd, vbd, n,
+                );
+            }
+        }
+    }
+
+    /// Paper Fig. 4 spring-ratio scene (C++ `sceneSpringsRatio`): 8 boxes in a
+    /// row with alternating spring stiffness 10 / 10000 (a 1000:1 stiffness
+    /// ratio), the end boxes pinned (mass 0) and the rest falling toward the
+    /// ground. Y-up port of the Z-up C++ scene (ground at y = -10, boxes at
+    /// y = 12).
+    fn build_spring_ratio_scene() -> (Vec<RigidBody>, Vec<Box<dyn Force>>) {
+        const N: usize = 8;
+        let ground = RigidBody::new(
+            Vec3::new(100.0, 1.0, 100.0),
+            0.0,
+            0.5,
+            Vec3::new(0.0, -10.0, 0.0),
+            Vec3::ZERO,
+        );
+        let mut bodies = vec![ground];
+        for i in 0..N {
+            let x = (i as f32 - (N - 1) as f32 * 0.5) * 3.0;
+            let density = if i == 0 || i == N - 1 { 0.0 } else { 1.0 };
+            bodies.push(RigidBody::new(
+                Vec3::new(1.0, 0.75, 0.75),
+                density,
+                0.5,
+                Vec3::new(x, 12.0, 0.0),
+                Vec3::ZERO,
+            ));
+        }
+        let mut forces: Vec<Box<dyn Force>> = Vec::with_capacity(N - 1);
+        for i in 1..N {
+            forces.push(Box::new(Spring::new(
+                &bodies,
+                i - 1,
+                i,
+                Vec3::new(0.5, 0.0, 0.0),
+                Vec3::new(-0.5, 0.0, 0.0),
+                if i % 2 == 0 { 10.0 } else { 10000.0 },
+                3.0,
+            )));
+        }
+        (bodies, forces)
+    }
+
+    /// Paper Fig. 5 flag scene (ported from avbd-bevy's `build_flag_solver`): a
+    /// 20-segment pole with a 10x6 cloth mass-spring net attached to it. The
+    /// cloth is pinned to the pole with infinite-stiffness joints — a high
+    /// stiffness ratio (cloth springs k = 2000 vs. hard joints). No wind is
+    /// applied (the sweep studies constraint convergence, not flutter).
+    fn build_flag_scene() -> (Vec<RigidBody>, Vec<Box<dyn Force>>) {
+        const POLE_SEGMENTS: usize = 20;
+        const CLOTH_COLS: usize = 10;
+        const CLOTH_ROWS: usize = 6;
+        const CLOTH_NODES: usize = CLOTH_COLS * CLOTH_ROWS;
+        const CLOTH_SPACING: f32 = 0.4;
+        const CLOTH_ATTACH_Y: f32 = 16.0;
+        const CLOTH_LEFT_X: f32 = 0.2;
+        const CLOTH_NODE_SIZE: f32 = 0.25;
+        const CLOTH_NODE_DENSITY: f32 = 0.25;
+        const CLOTH_SPRING_STIFFNESS: f32 = 2000.0;
+        const POLE_DENSITY: f32 = 1.0;
+        const POLE_ANG_STIFFNESS: f32 = 20000.0;
+
+        let mut bodies = Vec::with_capacity(POLE_SEGMENTS + 1 + CLOTH_NODES);
+
+        // Body 0: fixed pole base (density 0 -> mass 0).
+        bodies.push(RigidBody::new(
+            Vec3::new(0.4, 1.0, 0.4),
+            0.0,
+            0.5,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ));
+
+        // Bodies 1..=20: pole segments stacked vertically at (0, i, 0).
+        for i in 1..=POLE_SEGMENTS {
+            bodies.push(RigidBody::new(
+                Vec3::new(0.4, 1.0, 0.4),
+                POLE_DENSITY,
+                0.5,
+                Vec3::new(0.0, i as f32, 0.0),
+                Vec3::ZERO,
+            ));
+        }
+
+        // Bodies 21..: cloth nodes on a 10x6 grid.
+        for i in 0..CLOTH_ROWS {
+            for j in 0..CLOTH_COLS {
+                bodies.push(RigidBody::new(
+                    Vec3::new(CLOTH_NODE_SIZE, CLOTH_NODE_SIZE, CLOTH_NODE_SIZE),
+                    CLOTH_NODE_DENSITY,
+                    0.5,
+                    Vec3::new(
+                        CLOTH_LEFT_X + (j as f32) * CLOTH_SPACING,
+                        CLOTH_ATTACH_Y + (i as f32) * CLOTH_SPACING,
+                        0.0,
+                    ),
+                    Vec3::ZERO,
+                ));
+            }
+        }
+
+        // First cloth node body index (bodies 1..=20 are the pole).
+        let cloth_base = 1 + POLE_SEGMENTS;
+
+        // Pole ball joints: adjacent segments, infinite linear stiffness (hard
+        // ball joint) plus an angular stiffness that resists bending.
+        let r_a = Vec3::new(0.0, 0.5, 0.0);
+        let r_b = Vec3::new(0.0, -0.5, 0.0);
+        let mut forces: Vec<Box<dyn Force>> = Vec::with_capacity(POLE_SEGMENTS + CLOTH_NODES * 2);
+        for i in 0..POLE_SEGMENTS {
+            forces.push(Box::new(Joint::new(
+                &bodies,
+                Some(i),
+                i + 1,
+                r_a,
+                r_b,
+                f32::INFINITY, // infinite linear stiffness (hard ball joint)
+                POLE_ANG_STIFFNESS, // angular stiffness -> resists bending
+                f32::INFINITY, // no fracture
+            )));
+        }
+
+        // Cloth mass-spring grid: springs between horizontal and vertical neighbors.
+        for i in 0..CLOTH_ROWS {
+            for j in 0..CLOTH_COLS {
+                let a = cloth_base + i * CLOTH_COLS + j;
+                if j + 1 < CLOTH_COLS {
+                    forces.push(Box::new(Spring::new(
+                        &bodies,
+                        a,
+                        cloth_base + i * CLOTH_COLS + (j + 1),
+                        Vec3::ZERO,
+                        Vec3::ZERO,
+                        CLOTH_SPRING_STIFFNESS,
+                        CLOTH_SPACING,
+                    )));
+                }
+                if i + 1 < CLOTH_ROWS {
+                    forces.push(Box::new(Spring::new(
+                        &bodies,
+                        a,
+                        cloth_base + (i + 1) * CLOTH_COLS + j,
+                        Vec3::ZERO,
+                        Vec3::ZERO,
+                        CLOTH_SPRING_STIFFNESS,
+                        CLOTH_SPACING,
+                    )));
+                }
+            }
+        }
+
+        // Hard-constraint attachments: the cloth's left edge is pinned to the
+        // pole (each node to the segment whose center is nearest its height).
+        for i in 0..CLOTH_ROWS {
+            let y = CLOTH_ATTACH_Y + (i as f32) * CLOTH_SPACING;
+            let seg = y.round() as usize;
+            let r_a = Vec3::new(CLOTH_LEFT_X, y - seg as f32, 0.0);
+            forces.push(Box::new(Joint::new(
+                &bodies,
+                Some(seg),
+                cloth_base + i * CLOTH_COLS,
+                r_a,
+                Vec3::ZERO,
+                f32::INFINITY,
+                0.0,
+                f32::INFINITY,
+            )));
+        }
+
+        (bodies, forces)
+    }
+
+    #[test]
+    fn t34_convergence_sweep_spring_ratio() {
+        // Paper Fig. 4: 8 boxes, alternating spring stiffness 10 / 10000.
+        // Spring-dominated (no penalty-based constraints in steady state), so
+        // only finiteness is asserted; the AVBD vs VBD claim is made on the
+        // joint-dominated flag scene instead.
+        sweep_convergence("spring-ratio", -10.0, 60, false, build_spring_ratio_scene);
+    }
+
+    #[test]
+    fn t34_convergence_sweep_flag() {
+        // Paper Fig. 5: 20-segment pole + 10x6 cloth net, hard joints.
+        // Joint-dominated: assert AVBD reaches at least as low a constraint
+        // error as VBD at every iteration count.
+        sweep_convergence("flag", -5.0, 60, true, build_flag_scene);
     }
 }

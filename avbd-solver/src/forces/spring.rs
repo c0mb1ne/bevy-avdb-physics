@@ -169,6 +169,21 @@ impl Force for Spring {
         // A spring is a pure finite-stiffness force: no augmented-Lagrangian
         // duals to update (C++: `void updateDual(float alpha) override { (void)alpha; }`).
     }
+
+    fn constraint_error(&self, bodies: &[RigidBody]) -> f32 {
+        // Absolute distance from rest length — the spring constraint violation.
+        let p_a = maths::transform(
+            bodies[self.body_a].position,
+            bodies[self.body_a].orientation,
+            self.r_a,
+        );
+        let p_b = maths::transform(
+            bodies[self.body_b].position,
+            bodies[self.body_b].orientation,
+            self.r_b,
+        );
+        ((p_a - p_b).length() - self.rest).abs()
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +204,7 @@ mod tests {
             gamma: 0.999,
             beta_lin: 10000.0,
             beta_ang: 100.0,
+            vbd_mode: false,
         }
     }
 

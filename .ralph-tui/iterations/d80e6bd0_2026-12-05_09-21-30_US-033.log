@@ -1,0 +1,175 @@
+# Iteration 21 Log
+
+## Metadata
+
+- **Task ID**: US-033
+- **Task Title**: Compare Rust vs C++ results + document
+- **Description**: As a developer, I want to compare my Rust results against the C++ demo (same parameters) on the paper's test scenes, so that I can verify the fidelity of the port.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T06:21:30.712Z
+- **Ended At**: 2026-12-05T06:39:44.624Z
+- **Duration**: 18m 13s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[shell][0m $ ls /home/combine/agent/physics && cat /home/combine/agent/physics/.ralph-tui/progress.md 2>/dev/null...
+[94m[shell][0m $ bd show US-021 2>/dev/null | head -50
+[94m[shell][0m $ grep -rn "US-021" --include="*.md" --include="*.rs" -l . 2>/dev/null | grep -v target | head
+[94m[shell][0m $ bd list 2>/dev/null | head -40
+[94m[read][0m [95m/home/combine/agent/physics/logs/us021-cpp-reference.md[0m
+[94m[shell][0m $ bd show US-021 2>&1 | head -40
+The individual story beads aren't in the live DB (only the epic), so I'll work directly on the story. Now let me study the existing Rust tests for the three scenes.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "t19_solver_card_tower\|t21_solver_friction_slide\|t22_sol...
+[94m[shell][0m $ wc -l avbd-solver/src/solver.rs
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me look at the `RigidBody` struct and `Solver` to understand what fields are available for computing energy:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && sed -n '1,120p' avbd-solver/src/solver.rs
+Let me check the `Manifold` force's public API for contact counting:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "pub\|fn " avbd-solver/src/forces/manifold.rs | head -60
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "pub fn\|pub struct\|pub " avbd-solver/src/force.rs | head...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+I have the full picture now. Let me check for any existing US-033 work and establish a baseline by running the current test suite:
+
+[94m[shell][0m $ git log --oneline -5
+No existing US-033 work. Let me establish a baseline — run the three scene tests and time them:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && time cargo test -p avbd-solver --lib t19_solver_card_tower t21_sol...
+[94m[shell][0m $ cd /home/combine/agent/physics && time cargo test -p avbd-solver --lib -- t19_solver_card_tower t21_...
+[94m[shell][0m $ cd /home/combine/agent/physics && time cargo test -p avbd-solver --lib -- t19_solver_card_tower t21_...
+The three scene tests pass in ~2.5s. Now let me check a couple of helper APIs in `maths.rs` before writing the metric-recording tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "fn length_squared\|fn is_finite\|impl.*Vec3\|pub const ID...
+[94m[shell][0m $ cd /home/combine/agent/physics && head -60 avbd-solver/src/maths.rs && grep -n "pub use\|pub mod\|us...
+I've grasped all the context. My plan:
+
+1. Add `t33_*` tests to `avbd-solver/src/solver.rs`, run the three scenes (card tower, friction slide, chain mail) with exactly the same parameters as the C++ reference, and output the main metrics (energy, contact count, final per-body state) in the same format as the C++ harness.
+2. Capture the output and compare it against `logs/us021-cpp-reference.md`.
+3. Document the comparison in `logs/us033-rust-vs-cpp.md`.
+4. Run the full build + tests, and append to the progress log.
+
+Now let's add the tests:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me fix two issues: an unused variable in the friction slide test and a confusing shadow in `contact_counts`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now run the new metric-recording tests and capture the output:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib -- t33_us033 -- --nocapture 2>&1 |...
+Typo in two call sites — fixing:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ grep "^test result" /tmp/opencode/us033-rust-metrics-raw.txt
+All 3 tests pass. Let me view the recorded metrics:
+
+[94m[shell][0m $ grep -A100 "^--- US-033 card tower" /tmp/opencode/us033-rust-metrics-raw.txt | head -30
+[94m[shell][0m $ grep -A12 "^--- US-033 friction slide" /tmp/opencode/us033-rust-metrics-raw.txt
+[94m[shell][0m $ wc -l /tmp/opencode/us033-rust-metrics-raw.txt && grep -n "US-033\|---" /tmp/opencode/us033-rust-met...
+[94m[shell][0m $ tail -60 /tmp/opencode/us033-rust-metrics-raw.txt
+The tests pass but the `println!` output isn't showing. Let me investigate:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib -- t33_us033_card_tower -- --nocap...
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib -- t33_us033_card_tower -- --nocap...
+Odd — the binary may be stale. Let me run the test binary directly:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && ls target/debug/deps/ | grep avbd_solver && ./target/debug/deps/av...
+[94m[shell][0m $ ls target/debug/build/avbd-solver/22abe81b338880e9/out/ 2>/dev/null
+[94m[shell][0m $ cd /home/combine/agent/physics && ./target/debug/build/avbd-solver/22abe81b338880e9/out/avbd_solver-...
+The direct binary works. Card tower matches C++ closely (max position diff ~0.0011). Let me capture the other two scenes:
+
+[94m[shell][0m $ grep -n "US-033\|^---" /tmp/opencode/us033-rust-metrics.txt | head
+[94m[read][0m [95m/tmp/opencode/us033-rust-metrics.txt[0m
+All the metrics have been recorded, and they are very close to the C++ reference. Let me verify whether the C++ harness is still available, and confirm the exact energy calculation formula used in the C++ reference (the initial energy differs by only 5e-5, so I want to check whether this is due to differences in the order of operations):
+
+[94m[shell][0m $ ls /tmp/opencode/avbd-demo3d/ 2>/dev/null && grep -n "energy\|KE\|PE" /tmp/opencode/avbd-demo3d/harn...
+[94m[shell][0m $ sed -n '35,80p' /tmp/opencode/avbd-demo3d/harness.cpp
+Confirmed — since the C++ harness accumulates energy in **double**, my f32 accumulation explains the 5e-5 initial energy offset. Let me check the harness's step marking for the contact count, then align the Rust helper to the C++ formula:
+
+[94m[shell][0m $ sed -n '80,140p' /tmp/opencode/avbd-demo3d/harness.cpp
+Two points to align exactly with the C++ harness:
+1. The C++ records the contact count at 0-based `step == milestone` (i.e., after steps 2, 31, 101, 301, 600), whereas mine records after steps 1, 30, 100, 300, 599.
+2. The C++ accumulates energy in double precision, in the order `moment * angVel * angVel` and `mass * (-gravity) * pos`.
+
+Let's fix both:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ grep -n "US-033\|energy\|contacts\|max block\|final block\|expected\|deviation" /tmp/opencode/us033-...
+[94m[read][0m [95m/home/combine/agent/physics/logs/us021-cpp-reference.md[0m
+[94m[read][0m [95m/tmp/opencode/us033-rust-metrics.txt[0m
+I now have all the metrics for both sides. Let me quickly add an initial-energy line to the friction-slide test (to complete the comparison data), then view the progress file format:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me re-run the t33 tests with the initial-energy line and re-capture the full metrics file:
+
+[94m[shell][0m $ grep -n "US-033\|initial energy" /tmp/opencode/us033-rust-metrics.txt
+All metrics captured. Now let me check the end of progress.md to see where to append:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && wc -l .ralph-tui/progress.md && tail -40 .ralph-tui/progress.md
+Now I'll write the comparison document with all the recorded metrics:
+
+[94m[write][0m [95m/home/combine/agent/physics/logs/us033-rust-vs-cpp.md[0m "# US-033: Rust AVBD solver vs C++ reference — headless comparison
+
+This document records the Rust solver's headless test results on the paper's
+three test scenes (card tower, friction slide, chain mai... (12088 chars)"
+Now update `progress.md` — add a reusable pattern at the top and append the US-033 section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now the final quality gates — full workspace build and test:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build 2>&1 | tail -5
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test 2>&1 | grep -E "^test result|Running|error|warning: unu...
+All green. Let me do a final check of the changed files:
+
+[94m[shell][0m $ git status --short | grep "^??"
+[94m[shell][0m $ cd /home/combine/agent/physics && ls -la logs/ && git check-ignore logs/us033-rust-vs-cpp.md && echo...
+The file exists but is git-ignored. Let me check the ignore rule:
+
+[94m[shell][0m $ git ls-files logs/ | head
+[94m[shell][0m $ git show --stat HEAD | head -30
+The `logs/` directory is intentionally git-ignored in this repo (the US-021 reference file is untracked for the same reason), so the new comparison document follows the established convention. Let me confirm that the new test code hasn't added any compiler warnings beyond the existing 25:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && touch avbd-solver/src/solver.rs && cargo test -p avbd-solver --lib...
+All checks pass. Everything is complete:
+
+## Summary — US-033
+
+**What was done:**
+
+1. **Recorded Rust metrics** — added three headless tests to `avbd-solver/src/solver.rs`:
+   - `t33_us033_card_tower_metrics`, `t33_us033_friction_slide_metrics`, `t33_us033_chain_mail_metrics`
+   - Each runs the identical scene/parameters as the C++ reference (Z↔Y swap), 600 steps, printing initial/final energy, contact counts (final/peak/at steps 1-30-100-300-599), max height, and per-body final state. Only finiteness + robust sanity checks are asserted (no flaky tight assertions).
+   - Helpers: `energy_of` (f64 accumulation, same operand order as the C++ harness), `contact_counts` (via public `Force::debug_contacts`), `print_body_table`.
+
+2. **Comparison** — wrote `logs/us033-rust-vs-cpp.md` (raw output at `/tmp/opencode/us033-rust-metrics.txt`). **All three scenes match the C++ reference within expected f32 tolerance:**
+
+   | scene | positions | contacts | final energy |
+   |---|---|---|---|
+   | card tower | max Δ 1.1e-3 | identical (10/40, all milestones) | Δ 0.024 (rel. 4.4e-5) |
+   | friction slide | max Δ 6.3e-3 (≤0.4% of distance) | identical (1/4) | Δ < 2.5e-5 |
+   | chain mail | ball ~2e-4, boxes ≤ 1e-4 | identical (29/116) | Δ 0.026 (rel. 9e-5) |
+
+   Differences explained: f32 operation-order divergence accumulating over 600 steps of a dissipative solver; friction slide most sensitive (short slide distance at high μ); no systematic bias.
+
+3. **Quality gates** — `cargo build` (workspace) passes; `cargo test` (workspace) passes: **150 solver tests** (147 baseline + 3 new) + **13 bevy tests**, 0 failed. No existing tests removed or weakened; no new warnings (still the same 25 pre-existing).
+
+4. **Documentation** — appended `## 2026-12-05 - US-033` (with Learnings) to `.ralph-tui/progress.md` and added a reusable pattern to the Codebase Patterns section (headless metric-recording tests for cross-language comparison).
+
+5. **No git commits** made (engine commits automatically; `logs/` is git-ignored, consistent with how the US-021 reference file is stored).
+
+<promise>COMPLETE</promise>
