@@ -1,0 +1,562 @@
+# Iteration 19 Log
+
+## Metadata
+
+- **Task ID**: US-020
+- **Task Title**: (Optional) GPU port with wgpu
+- **Description**: As a developer, I want to (optionally) port the solver to the GPU using wgpu as a separate milestone, so that I can match the paper's production implementation.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T05:01:31.847Z
+- **Ended At**: 2026-12-05T05:59:19.440Z
+- **Duration**: 57m 47s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[glob][0m pattern: [96m**/Cargo.toml[0m
+[94m[shell][0m $ ls -la /home/combine/agent/physics && cat /home/combine/agent/physics/.ralph-tui/progress.md 2>/dev/...
+[94m[read][0m [95m/home/combine/agent/physics/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && git log --oneline | head -30 && git status --short && ls avbd-solv...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[shell][0m $ rustc --version
+The cargo registry cache has wgpu 30.0.2 crates — let me check the full cached dependency set and network availability.
+
+[94m[shell][0m $ ls ~/.cargo/registry/cache/*/ | wc -l
+[94m[shell][0m $ echo "exit=$?"
+[94m[shell][0m $ ls ~/.cargo/registry/cache/*/ | grep -Ei 'naga|half|ash|winit|pollable|wgpu'
+[94m[shell][0m $ cd /tmp/opencode && timeout 20 cargo new --name wgpu_probe 2>&1 | tail -2 && cd wgpu_probe && timeou...
+[94m[shell][0m $ echo "EXIT=$?"
+[94m[shell][0m $ echo "EXIT=$?"
+Network works and wgpu 30.0.2 is fully cached. Let me check if bevy already pulls wgpu into the lockfile (which determines the right version to pin):
+
+[94m[shell][0m $ grep -B2 -A5 'name = "bevy_render"' Cargo.lock | head -40
+Bevy already pulls wgpu 30.0.2 into the tree, so adding it to avbd-solver reuses the same cached crate (no version conflict). Now let me study the force implementations to assess what "the primal step" requires, and check the body struct.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Let me read the spring and joint force implementations to assess the stamping complexity for the GPU.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+This is a substantial feature. Let me study the solver's core primal step in detail before designing the GPU port. Let me find the key functions.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m pattern: [96mpub struct Solver|pub fn|pub struct RigidBody|pub fn step|pub fn new[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mfn (step|step_impl|step_parallel|primal_iteration|primal_iteration_parallel|compute_body_delta|update_bodies|velocity_update|bdf1|body_colors|new|initialize|warmstart)\b[0m
+Let me read the core solver logic in full.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me understand the core `solve` function and the key test that I'll mirror for verification.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub fn solve|fn solve|fn solve_ldlt|pub fn solve6x6|fn orientation_sub|fn quat_add_vec3|fn cross|pub fn solve[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mt30|build_card_tower_scene|parallel_primal|matches_sequential|fn t[0-9]+_|fn build_[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+Now let me look at the key verification test (t30) and its scene builder, which I'll mirror.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I now understand the core `solve` (6x6 LDL^T) and the `t30` verification pattern. The GPU port's natural unit is the per-body primal solve + delta application (the compute-heavy, parallelizable part). Let me check the environment's GPU/wgpu capabilities and the exact wgpu 30.0.2 feature set before designing the module.
+
+[94m[shell][0m $ cd /tmp/opencode && rm -rf wgpu_src && mkdir -p wgpu_src && cd wgpu_src && cp ~/.cargo/registry/cach...
+[94m[shell][0m $ find / -name 'vulkan.icd.json' 2>/dev/null | head
+There are Vulkan ICDs present, including `lvp` (lavapipe — a software renderer that works without a GPU). Let me get the full wgpu feature list and probe whether a device can actually be created in this headless environment. This is the critical risk for the GPU tests.
+
+[94m[shell][0m $ cd /tmp/opencode/wgpu_src && echo "=== FULL features section ===" && awk '/^\[features\]/{flag=1} fl...
+wgpu 30.0.2 has no `cpu` feature, but `vulkan` (with the lavapipe/lvp software ICD present) should provide a real software renderer. Let me probe whether an actual compute device can be created and run a shader in this headless environment — this is the critical risk for the GPU tests.
+
+[94m[shell][0m $ echo "EXIT=$?"
+[94m[shell][0m $ cd /tmp/opencode/wgpu_probe && grep wgpu Cargo.toml && grep -A1 'name = "wgpu"' Cargo.lock | head -3
+[94m[shell][0m $ grep wgpu Cargo.toml
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/Cargo.toml[0m
+[94m[write][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m "use wgpu::util::DeviceExt;
+
+const WGSL: &str = r#"
+@compute @group(0) @layout(local_size_x(1), local_size_y(1))
+fn main(@builtin(global_workgroup_id) gid: vec3<u32>, @buffer(@group(0)) @layout(binding... (3169 chars)"
+The wgpu 30.0.2 API differs from 31. Let me check the exact API from the extracted source rather than guess.
+
+[94m[shell][0m $ echo "=== lib prelude re-exports ===" && sed -n '1,60p' src/lib.rs | grep -n "pub use\|pub mod\|prel...
+[94m[shell][0m $ find . -name '*.rs' | xargs grep -ln "pub struct Instance" 2>/dev/null | head
+[94m[shell][0m $ echo "=== create_device ===" && grep -rn "pub fn create_device\b\|pub fn request_device\b" src/api/a...
+[94m[shell][0m $ sed -n '58,120p' src/api/adapter.rs
+[94m[shell][0m $ ls src/util/
+[94m[shell][0m $ grep -rn "InstanceDescriptor" src/api/instance.rs | head
+[94m[shell][0m $ grep -rn "pub struct InstanceDescriptor" ~/.cargo/registry/src/*/wgpu-types-30.0.2/src/*.rs 2>/dev/n...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-30.0.2/src && sed -...
+[94m[shell][0m $ grep -rn "request_device_and_queue\|pub fn request_device" src/util/ | head
+[94m[shell][0m $ grep -n "trait\|fn " src/util/device.rs | head -40
+[94m[shell][0m $ grep -n "pub fn enumerate_adapters\|pub fn request_device" src/api/instance.rs src/api/adapter.rs
+[94m[shell][0m $ grep -rn "pub fn copy_buffer_to_cpu\|pub fn copy_buffer_to_buffer\|pub fn map" /tmp/opencode/wgpu_sr...
+The wgpu 30.0.2 API is async-heavy and `copy_buffer_to_cpu` is gone. Let me check the sync mapping API to read back results, and confirm `Backends`.
+
+[94m[shell][0m $ grep -rn "Backends" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-30...
+Let me get the full public API surface of `Queue` and `Buffer` in wgpu 30.0.2 to understand how to read back results.
+
+[94m[shell][0m $ grep -n "pub fn enqueue" src/api/device.rs
+[94m[shell][0m $ sed -n '176,180p' src/api/queue.rs
+[94m[shell][0m $ ls src/api/
+[94m[shell][0m $ grep -rn "macro_rules\|impl_device\|create_command_buffer\|pub fn enqueue" src/api/device.rs | head
+Let me check the `util::init` module for a convenience `init_device` helper, which would simplify things significantly.
+
+[94m[shell][0m $ grep -n "pub fn new_instance\|pub async fn\|pub fn " src/util/init.rs | head -30
+[94m[shell][0m $ grep -rn "pub struct CommandBuffer\|pub fn finish" src/api/command_buffer.rs | head
+[94m[shell][0m $ sed -n '95,110p' src/api/device.rs
+I now have the full wgpu 30.0.2 API picture (async adapter/device, `create_command_encoder` → `begin_compute_pass` → `dispatch` → `end` → `finish` → `submit`; read-back via `map_async` + `get_mapped_range`). Let me write a probe and iterate with the compiler.
+
+[94m[shell][0m $ grep futures Cargo.toml
+[94m[shell][0m $ grep -n "impl Default for DeviceDescriptor\|derive" device.rs | head
+Let me verify a few more exact signatures (compute pass dispatch, copy_buffer_to_buffer, BufferViewDescriptor, ComputePassDescriptor bindings) before writing the probe.
+
+[94m[shell][0m $ sed -n '/pub struct BufferViewDescriptor/,/^}/p' /home/combine/.cargo/registry/src/index.crates.io-1...
+[94m[shell][0m $ grep -n "pub fn end" /tmp/opencode/wgpu_src/wgpu-30.0.2/src/api/compute_pass.rs
+[94m[shell][0m $ grep -n "impl Drop\|pub fn end\b\|fn end(" src/api/compute_pass.rs
+[94m[shell][0m $ sed -n '98,116p' src/api/command_encoder.rs
+[94m[shell][0m $ grep -rln "BufferViewDescriptor" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/...
+I've explored enough API surface. The most efficient path now is to write the probe and let the compiler tell me exactly what's needed. Let me write it and iterate.
+
+[94m[write][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m "use futures::executor::block_on;
+use std::sync::mpsc;
+
+const WGSL: &str = r#"
+@compute @group(0) @layout(local_size_x(1), local_size_y(1))
+fn main(
+    @buffer(@group(0)) @layout(bindings(0)) out: *mu... (3803 chars)"
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+The compiler reveals the wgpu 30.0.2 API is substantially different from what I expected. Let me read the actual `ComputePipelineDescriptor` and `create_compute_pipeline` to understand the new pipeline layout mechanism.
+
+[94m[shell][0m $ grep -rn "pub fn create_pipeline_layout\|pub struct PipelineLayoutDescriptor" /tmp/opencode/wgpu_src...
+[94m[shell][0m $ grep -rn -A 40 "struct ComputePipelineDescriptor" $(grep -rln "struct ComputePipelineDescriptor" .) ...
+[94m[shell][0m $ sed -n '33,60p' src/api/pipeline_layout.rs
+Now I understand the pipeline layout mechanism. Let me find how to create a `BufferView` and read mapped data in wgpu 30.0.2.
+
+[94m[shell][0m $ sed -n '/pub struct BufferView/,/^}/p' src/api/buffer.rs | head -20
+[94m[shell][0m $ grep -rn "BufferView::\|as_view\|create_view\|fn view" /tmp/opencode/wgpu_src/wgpu-30.0.2/src/api/bu...
+[94m[shell][0m $ grep -rn "pub fn as_view\|pub fn create_view\|pub fn view\b" src/ | head
+[94m[shell][0m $ sed -n '/impl Buffer/,/^}/p' src/api/buffer.rs | grep -n "pub fn" | head -40
+[94m[shell][0m $ sed -n '1008,1035p' src/api/buffer.rs
+[94m[shell][0m $ grep -n "impl Deref for BufferView\|impl.*Deref.*BufferView" src/api/buffer.rs
+[94m[shell][0m $ sed -n '972,980p' src/api/buffer.rs
+[94m[shell][0m $ sed -n '/pub struct BindGroupLayoutEntry/,/^}/p' $(grep -rln "pub struct BindGroupLayoutEntry" /home...
+I now have the complete wgpu 30.0.2 API picture. Let me rewrite the probe with the correct API and compile.
+
+[94m[write][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m "use futures::executor::block_on;
+use std::sync::mpsc;
+
+const WGSL: &str = r#"
+@compute @group(0) @layout(local_size_x(1), local_size_y(1))
+fn main(
+    @buffer(@group(0)) @layout(bindings(0)) out: *mu... (4017 chars)"
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+[94m[shell][0m $ sed -n '/pub enum BufferViewType/,/^}/p' binding.rs
+[94m[shell][0m $ grep -rn "type BufferSize" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-t...
+[94m[shell][0m $ grep -n "Storage" binding.rs | head
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-30.0.2/src && sed -...
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+[94m[shell][0m $ grep -n "pub fn description\|pub description\|pub fn label" src/api/adapter.rs src/api/device.rs | h...
+[94m[shell][0m $ grep -n "pub fn description\|pub fn label\|pub description" src/api/device.rs
+[94m[shell][0m $ grep -rn -A 10 "pub struct AdapterInfo" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b...
+[94m[shell][0m $ sed -n '/pub struct DeviceInfo/,/^}/p' $(grep -rln "pub struct DeviceInfo" /home/combine/.cargo/regi...
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+There are 2 adapters (NVIDIA RTX 3080 + likely lavapipe). But `request_device` panicked. Let me see the full panic message.
+
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+The environment works (NVIDIA RTX 3080 found). The panic is just a WGSL syntax error — I used `@layout(local_size_x...)` instead of the WGSL `@workgroup_size`. Let me fix the shader.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+Odd parser error. Let me look at a known-good WGSL example in the cached crates to copy the exact syntax.
+
+[94m[shell][0m $ grep -rln "@workgroup_size" --include=*.rs . 2>/dev/null | head -5
+[94m[shell][0m $ cat wgpu-hal-30.0.2/examples/halmark/shader.wgsl 2>/dev/null | head -30
+The parser error is because I used `@buffer(@group(0))` — that's not valid WGSL. The correct form is `var<storage, read_write>` with `@group(0) @binding(0)` attributes. Let me fix the shader and re-run.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+Let me find the exact source of this parser error in naga to understand what syntax it expects.
+
+[94m[shell][0m $ ls naga-30.0.2/src/front/wgsl/
+[94m[shell][0m $ ls wgsl-parse-0.6.0/src/
+[94m[shell][0m $ sed -n '835,860p' naga-30.0.2/src/front/wgsl/error.rs
+[94m[shell][0m $ grep -rn -B10 "MissingAttribute" naga-30.0.2/src/front/wgsl/lower/mod.rs | head -50
+[94m[shell][0m $ grep -rn -B8 "Error::MissingAttribute" naga-30.0.2/src/front/wgsl/lower/*.rs naga-30.0.2/src/front/w...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1990,2070p' naga-30...
+The error is clear now: I put `@group(0)` at the function level, but in WGSL `@group`/`@binding` belong only on the `var` parameters, not the function. Only `@compute` and `@workgroup_size` are valid on the function. Let me fix it.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+[94m[shell][0m $ grep -n -A15 "@compute" naga-30.0.2/src/front/wgsl/tests.rs | head -60
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '600,660p' naga-30.0...
+[94m[shell][0m $ grep -rn -B2 -A4 "var<storage" naga-30.0.2/src/front/wgsl/tests.rs | grep -A4 "fn main\|fn [a-z]" | ...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "fn parse_function\...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1708,1800p' naga-30...
+[94m[shell][0m $ sed -n "$(grep -n 'fn varying_binding' naga-30.0.2/src/front/wgsl/parse/mod.rs | head -1 | cut -d: -...
+[94m[shell][0m $ sed -n "$(grep -n 'impl BindingParser' naga-30.0.2/src/front/wgsl/parse/mod.rs | head -1 | cut -d: -...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/naga-30.0.2/src/front/wgsl/parse/mod.rs[0m
+`BindingParser` (used for function params) only handles `location`/`builtin`/`interpolate`/`invariant`/`blend_src`/`per_primitive` — not `group`/`binding`. Let me find a known-good compute shader with a storage buffer parameter in the cached crates.
+
+[94m[shell][0m $ done
+Now it's clear: in naga 30's WGSL, storage buffers are **global** `var<storage>` declarations (not function parameters). Let me rewrite the probe shader to match the known-good pattern.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+Shader now parses. New validation error — let me see the full message.
+
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+Buffer size issue: `array<vec3<f32>,1>` is padded to 16 bytes by WGSL alignment. Let me switch to `vec4` for clean 16-byte alignment and fix the expected value.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[read][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+The probe now hangs (timeout). I need to find which step blocks. Let me add progress prints to isolate it.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+It reaches "submitted" then hangs at the `on_submitted_work_done` wait — that callback doesn't fire in this headless Vulkan setup. The `map_async` callback is the real synchronization point (it only fires after the copy completes, which is after the dispatch). Let me remove the redundant wait and rely on `map_async` directly.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+Wait — I need to be careful: mapping the staging buffer right after `submit` doesn't guarantee the copy finished. Let me check what sync methods exist on `Queue` in wgpu 30.
+
+[94m[shell][0m $ grep -n "pub fn wait\|wait_until_idle" src/api/device.rs
+[94m[shell][0m $ cd /tmp/opencode/wgpu_src/wgpu-30.0.2 && sed -n '300,345p' src/api/queue.rs
+The doc is explicit: the callback only fires when `device.poll()` or `instance.poll_all()` is called. I need to poll. Let me check the `poll` signature.
+
+[94m[shell][0m $ sed -n "$(grep -n 'pub fn poll_all' src/api/instance.rs | head -1 | cut -d: -f1),+10p" src/api/insta...
+[94m[shell][0m $ grep -rn -A10 "pub enum PollStatus" . 2>/dev/null | head -20
+`device.poll(PollType::Wait)` blocks until the submission completes and callbacks fire — that's the sync primitive. Let me restructure the tail: submit → poll(Wait) → map_async → read.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-30.0.2/src && sed -...
+The field is `submission_index`, and there's a convenience `PollType::wait_indefinitely()`. Let me use that.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+The poll worked (returned `QueueEmpty`), but the `map_async` callback registered *after* the poll never fired. The mapping callback needs a poll to trigger. Let me check how the Vulkan backend fires the mapping callback.
+
+[94m[shell][0m $ grep -rn "fn map_async\|fn map(" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/...
+[94m[read][0m [95m/tmp/opencode/wgpu_src/wgpu-30.0.2/src/backend/wgpu_core.rs[0m
+`map_async` schedules the mapping in wgpu-core; the callback fires when `poll` processes it. So I need a poll *after* `map_async` too. Let me add that and test empirically.
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ echo "EXIT=${PIPESTATUS[0]}"
+The probe works end-to-end: NVIDIA RTX 3080 executes a compute shader and reads back `[3.0, 4.5, 6.0, 0.0]` correctly. Headless GPU is confirmed working.
+
+Key learnings for the real module:
+- wgpu 30.0.2: `Instance::new(InstanceDescriptor{backends, ..new_without_display_handle()})`, `enumerate_adapters`/`request_device` (async), `create_shader_module(desc by value)` with `ShaderSource::Wgsl(Cow)`, storage buffers are **global** `var<storage,read_write>` declarations (not fn params), `device.poll(PollType::wait_indefinitely())` is the sync primitive, `map_async` callback fires after a poll.
+- WGSL `vec3` in storage pads to 16 bytes.
+
+Now let me read the exact solver code I'm porting. Let me check the current state and read the key functions.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short && echo "=== diff Cargo.toml ===" && git diff a...
+The working tree has prior uncommitted changes (US-019 benches). Let me read the exact solver code I'm porting, plus the module structure.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+Now let me read the solver core functions I'm porting.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mfn quat_add_vec3|fn compute_body_delta|fn primal_iteration|fn step_impl|fn step|pub struct Solver|fn build_card_tower_scene|fn t30|fn update_body|fn apply_delta[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I have the full primal-step picture. Now let me read the `Force` trait and a force implementation to understand whether `update_primal` mutates force state (critical for the stamping refactor).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+`update_primal` takes `&self` — force stamping is a pure read, so I can expose stamped systems via `&self`. Let me confirm the real forces don't mutate, and read `RigidBody`.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+Now let me read `lib.rs` and the t30 test pattern (the verification pattern to mirror).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+I'll re-read the key solver sections I need to port, since the earlier reads were truncated.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me read `maths::solve` and the full `RigidBody` struct.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+I now have the full solver algorithm. Let me check the Cargo.toml, the Force trait signature, and the working probe.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m pattern: [96mfn update_primal|fn update_dual|fn initialize|fn body_indices|fn constrained_to[0m
+[94m[shell][0m $ git status --short && git log --oneline -5
+[94m[read][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+I have the full algorithm. Let me check the probe's Cargo.toml (for exact wgpu features), the wgpu entry in Cargo.lock, and the existing `t30` test pattern to mirror.
+
+[94m[grep][0m [95m/home/combine/agent/physics/Cargo.lock[0m pattern: [96m^name = "wgpu"|version = "30\.0\.2"[0m
+[94m[read][0m [95m/tmp/opencode/wgpu_probe/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I've confirmed wgpu 30.0.2 is cached in the lockfile. Now I'll check the `Solver::new` constructor and `SolverParams` to set up a realistic test scene.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mpub struct SolverParams|pub fn new[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I have the complete picture. Let me verify `futures` is in the lockfile (needed to block on wgpu's async API) and check the `Spring` force constructor for building a realistic test scene.
+
+[94m[grep][0m [95m/home/combine/agent/physics/Cargo.lock[0m pattern: [96m^name = "futures"[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces[0m pattern: [96mpub fn new|pub struct Spring|pub struct Joint|pub struct Manifold[0m
+`futures` isn't in the lockfile. Let me check whether it's in the cargo registry cache (the probe used it) and confirm the spring/joint constructors for the test scene.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[shell][0m $ ls ~/.cargo/registry/src/*/ 2>/dev/null | grep -iE "^futures|^wgpu" | head -40
+Both `futures` 0.3.34 and `wgpu` 30.0.2 are fully cached. I have everything I need. Let me start implementing.
+
+**Step 1: Add the optional `wgpu`/`futures` deps + `gpu` feature to Cargo.toml.**
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+**Step 2: Add the `BodySystem` struct to solver.rs** (public, so the GPU module can consume it).
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+**Step 3: Add the public `stamp_body_systems` method** to the `impl Solver` block, right after `step_parallel`.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+**Step 4: Refactor `primal_iteration` to use the shared stamping helper.**
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+**Step 5: Replace `compute_body_delta` with the shared `stamp_body_system` helper + a thin `compute_body_delta`.**
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me verify the exact quaternion multiplication convention in glam, so my WGSL `quat_mul` matches bit-for-bit.
+
+[94m[grep][0m [95m/home/combine/agent/physics/../../home/combine/agent/physics[0m pattern: [96mpub fn mul\(self, other: Quat\)|fn mul\(self, other: Quat[0m
+[94m[shell][0m $ ls ~/.cargo/registry/src/*/ 2>/dev/null | grep -iE "^glam"
+[94m[shell][0m $ grep -n "fn mul\|w \* other.w\|self.w \* other" ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b55...
+[94m[shell][0m $ grep -rn "fn mul" ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.34.3/src/quat/*.rs 2...
+[94m[shell][0m $ ls ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.34.3/src/
+[94m[shell][0m $ grep -rn "fn mul" ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.34.3/src/f32/quat.rs...
+[94m[shell][0m $ grep -rln "pub struct Quat" ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.34.3/src/ ...
+[94m[shell][0m $ grep -n "fn mul" -A 12 ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.34.3/src/f32/sc...
+I've verified glam's `mul_quat` matches my planned WGSL `quat_mul` exactly (same term order). Now let me confirm the exact wgpu 30 API signatures I'll use (`write_buffer`, `as_entire_buffer_binding`).
+
+[94m[shell][0m $ grep -rn "pub fn get_mapped_range" $W/ 2>/dev/null
+Let me confirm the exact `map_async` / `get_mapped_range` signatures in the Vulkan (non-webgpu) path.
+
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/buffer.rs[0m
+All APIs confirmed. Now I'll write the GPU module. Let me create `avbd-solver/src/gpu/mod.rs`.
+
+[94m[write][0m
+The file is large — let me write it in parts. First, the header, constants, and the WGSL shader.
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m "//! GPU primal step using wgpu.
+//!
+//! This module is a **separate** implementation of the per-body primal solve
+//! and delta application, running all bodies in parallel on the GPU. It is
+//! intent... (6893 chars)"
+Now let me append the `Gpu` struct and implementation after the shader constant.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+Now let me append the test module at the end of the file.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+**Step 6: Register the `gpu` module in lib.rs.**
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+Now let me build. First the default workspace (no gpu feature) to verify the solver refactor compiles without breaking the core.
+
+[94m[shell][0m $ cargo build --workspace 2>&1 | tail -40
+Default build passes. Now let me build with the `gpu` feature enabled (compiles the wgpu module).
+
+[94m[shell][0m $ cargo build -p avbd-solver --features gpu 2>&1 | tail -40
+Let me see all the errors in detail.
+
+[94m[shell][0m $ cargo build -p avbd-solver --features gpu 2>&1 | grep -E "^error|^  -->|E0[0-9]+|-->" | head -60
+I have the current state: the GPU module is written but failing to compile against wgpu 30.0.2 (type mismatches — wgpu 30 uses `u64` for buffer sizes/offsets, and glam 0.34 uses `Quat::from_xyzw`). Let me get the full error list and check the exact signatures.
+
+[94m[shell][0m $ grep -n "pub struct BufferDescriptor" -A 12 $W/buffer.rs | head -20
+[94m[shell][0m $ cargo build -p avbd-solver --features gpu 2>&1 | grep -E "^error|^warning: unused|-->" | head -80
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ grep -rn "pub type BufferAddress" $W/ | head -3
+Now I understand the type issues. Let me check the exact struct definitions in wgpu 30.0.2 for the descriptor structs:
+
+[94m[shell][0m $ grep -n "pub struct BufferDescriptor" -A 15 $W/buffer.rs
+[94m[shell][0m $ grep -rn "pub struct BufferDescriptor" $W/ | head -3
+[94m[shell][0m $ grep -rn "pub struct BufferDescriptor" ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-3...
+The struct definitions look compatible. Let me see the full error messages with details:
+
+[94m[shell][0m $ cargo build -p avbd-solver --features gpu 2>&1 | sed -n '/^error/,/^$/p' | head -120
+All errors are clear now. The wgpu 30 methods take descriptor references, sizes are `u64`, and it's `Quat::from_xyzw`. Before fixing, let me verify the `RigidBody::new` / `Spring::new` signatures used in my tests:
+
+[94m[shell][0m $ grep -n "pub struct Solver" -A 15 /home/combine/agent/physics/avbd-solver/src/solver.rs
+I found that `RigidBody::new` takes `(size, density, friction, position, velocity)` — my test was using it incorrectly. Let me check spring.rs to understand the rest length semantics:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+Spring semantics confirmed. Now let me check the solver's inertial position computation and `Solver::new` to make my test faithful:
+
+[94m[shell][0m $ grep -n "fn new\|fn compute_inertial\|fn step\|fn primal_iteration\b\|fn stamp_body_systems\|fn comp...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now I have the full picture. Let me verify `maths::solve` is public and `RigidBody` fields are pub, then apply all fixes:
+
+[94m[shell][0m $ grep -n "pub position\|pub orientation\|pub velocity\|pub angular_velocity\|pub inertial_lin\|pub in...
+All public. Now applying the compile fixes to `gpu/mod.rs`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+Now fix the test's scene construction (wrong `RigidBody::new` argument order and zero-force springs):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ cargo build -p avbd-solver --features gpu 2>&1 | tail -30
+It compiles. Now let me run the GPU tests:
+
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib 2>&1 | tail -30
+One test compile error — let me see it:
+
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib 2>&1 | grep -B2 -A 20 "^error" | head -60
+Type inference issue — the `forces` vec needs an explicit annotation:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib 2>&1 | grep -E "^error|^test |test result|panicked|Sk...
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib 2>&1 | grep -E "gpu|test result|FAILED|panicked|Skipp...
+The WGSL parser rejects `read_only` — odd, that's standard WGSL. Let me check what's actually in the file:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+The WGSL looks standard. Let me compare with the working probe's shader syntax:
+
+[94m[shell][0m $ grep -rn "naga" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/Cargo...
+[94m[read][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+The probe only tested the size-specified `array<vec4<f32>, 1>` and `read_write`. Let me check the naga version and how it parses storage access:
+
+[94m[shell][0m $ grep -rn "read_only" $N/src/wgsl/lexer.rs $N/src/wgsl/parser.rs 2>/dev/null | head -10
+[94m[shell][0m $ grep -rn "read_only\|read_write" $N/src/wgsl/parser.rs | head -20
+[94m[shell][0m $ grep -rln "unknown access" $N/src/ | head -5
+[94m[shell][0m $ ls $N/src/front/wgsl/
+[94m[shell][0m $ grep -rn "read_write\|read_only" $N/src/front/wgsl/parse/*.rs 2>/dev/null | head -10
+[94m[shell][0m $ sed -n '45,95p' $N/src/front/wgsl/parse/conv.rs
+Found it — naga 30.0.2's WGSL parser uses `read`/`write`/`read_write`/`atomic` instead of the standard `read_only`. Fixing the shader:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib gpu:: 2>&1 | grep -E "^test |test result|panicked|err...
+Another naga 30 dialect change — `built-in` namespace. Let me check what naga 30 expects:
+
+[94m[shell][0m $ grep -rn "\"built-in\"\|built-in" $N/src/front/wgsl/parse/*.rs | head -15
+[94m[shell][0m $ ls $N/src/front/wgsl/parse/
+[94m[shell][0m $ grep -rn "built.in" $N/src/front/wgsl/parse/lexer.rs | head -10
+[94m[shell][0m $ grep -rn "built-in" $N/src/front/wgsl/tests.rs 2>/dev/null | head
+[94m[shell][0m $ sed -n '695,760p' $N/src/front/wgsl/tests.rs
+naga 30 uses `@builtin(global_invocation_id) id: vec3<u32>` as a parameter. Fixing the shader entry point:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib gpu:: 2>&1 | grep -E "^test |test result|panicked|err...
+[94m[shell][0m $ grep -rn "InvalidLhs\|invalid left" $N/src/front/wgsl/parse/mod.rs $N/src/front/wgsl/lower/*.rs 2>/d...
+[94m[shell][0m $ grep -rn "fn parse_assignment\|Assignment" $N/src/front/wgsl/parse/mod.rs | head -10
+[94m[shell][0m $ sed -n '1040,1100p' $N/src/front/wgsl/parse/mod.rs
+[94m[shell][0m $ sed -n "$(grep -n 'fn lhs_expression' $N/src/front/wgsl/parse/mod.rs | cut -d: -f1),+80p" $N/src/fro...
+naga 30's LHS parser doesn't accept array indexing. Let me see how its own tests assign to storage arrays:
+
+[94m[shell][0m $ grep -n "= \|out\[" $N/src/front/wgsl/tests.rs | grep -E "out\[|\[0\] =|\[1\] =|buffer\[" | head -15
+[94m[shell][0m $ sed -n "$(grep -n 'fn component_or_swizzle_specifier' $N/src/front/wgsl/parse/mod.rs | cut -d: -f1),...
+The parse accepts indexing — the error must come from the lowering phase. Let me find where it's raised:
+
+[94m[shell][0m $ grep -rn "InvalidLhs" $N/src/front/wgsl/lower/mod.rs | head
+[94m[shell][0m $ grep -rn "InvalidLhs" $N/src/ | head
+[94m[shell][0m $ grep -rn "InvalidLhs\|Lhs" $N/src/front/wgsl/error.rs | head -10
+[94m[shell][0m $ sed -n "$(grep -n 'InvalidAssignmentType' $N/src/front/wgsl/parse/mod.rs | head -1 | cut -d: -f1),+5...
+[94m[shell][0m $ grep -rn "InvalidAssignmentType" $N/src/front/wgsl/ | grep -v error.rs | head
+[94m[shell][0m $ sed -n '260,320p' $N/src/front/wgsl/lower/mod.rs
+[94m[shell][0m $ grep -n "invalid_assignment_type" $N/src/front/wgsl/lower/mod.rs
+[94m[shell][0m $ sed -n '2100,2200p' $N/src/front/wgsl/lower/mod.rs
+[94m[shell][0m $ sed -n "$(grep -n 'fn expression_for_reference' $N/src/front/wgsl/lower/mod.rs | cut -d: -f1),+70p" ...
+[94m[shell][0m $ sed -n '2419,2520p' $N/src/front/wgsl/lower/mod.rs
+Let me check how `concretize` handles global storage variables, since that's the path for `out[idx*2]`:
+
+[94m[shell][0m $ grep -rn "fn concretize" $N/src/front/wgsl/lower/ | head -3
+Let me iterate faster using the probe crate — test the exact assignment patterns there:
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ cd /tmp/opencode/wgpu_probe && cargo run 2>&1 | tail -10
+Found it — standard WGSL doesn't allow assignment to swizzles. Let me verify the fixed pattern in the probe:
+
+[94m[edit][0m [95m/tmp/opencode/wgpu_probe/src/main.rs[0m
+[94m[shell][0m $ cd /tmp/opencode/wgpu_probe && cargo run 2>&1 | tail -5
+The pattern works. Now apply the same fix to the main shader:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib gpu:: 2>&1 | grep -E "^test |test result|panicked|err...
+Shader parses now, but a different validation error. Let me see the full text:
+
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib gpu_primal_step_matches_cpu 2>&1 | grep -A 30 "panick...
+Simple fix — the input buffer needs `COPY_DST` for `write_buffer`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu --lib gpu:: 2>&1 | grep -E "^test |test result|panicked|err...
+Both GPU tests pass. Now run the full workspace test suite to verify no regressions:
+
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "test result|Running|error|FAILED|panicked" | head -20
+All 160 baseline tests pass. Now the full solver suite with the gpu feature:
+
+[94m[shell][0m $ cargo test -p avbd-solver --features gpu 2>&1 | grep -E "test result|Running|error|FAILED|panicked" ...
+149 passed (147 + 2 new GPU tests). Let me do a final review of the complete GPU module:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/gpu/mod.rs[0m
+Now let me cross-check the shader's matrix extraction against the CPU's `maths::solve` to make sure the indexing is exactly right:
+
+[94m[shell][0m $ sed -n '133,230p' /home/combine/agent/physics/avbd-solver/src/maths.rs
+The shader exactly mirrors `maths::solve` (element mapping, decomposition, substitution, and the negated RHS have all been verified). Next, let's check whether there are any new warnings caused by my code:
+
+[94m[shell][0m $ echo "---exit: $?"
+Clean. Now let me update the progress log. First, let me review the current format:
+
+[94m[shell][0m $ head -100 /home/combine/agent/physics/.ralph-tui/progress.md
+[94m[shell][0m $ grep -n "^## \|^### " /home/combine/agent/physics/.ralph-tui/progress.md
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+I have the full format. Now let me add the new pattern to the top section and append the US-020 section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The pattern was added to the top. Now appending the US-020 section at the end of the file:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final sanity check — confirm the working tree state and that everything is in place:
+
+[94m[shell][0m $ git status --short && echo "---" && grep -n "US-020" .ralph-tui/progress.md && echo "---" && grep -n...
+US-020 is complete. Summary of the final state:
+
+**Implemented**
+- New GPU module `avbd-solver/src/gpu/mod.rs` (feature-gated behind optional `gpu` feature): wgpu 30.0.2 compute pipeline running the per-body 6×6 LDLᵀ primal solve + delta application in parallel (one workgroup per body), static bodies pass through unchanged. Force stamping stays on CPU (heterogeneous `Box<dyn Force>` can't be expressed in a shader) — documented scope boundary.
+- `avbd-solver/src/solver.rs`: new public `BodySystem` struct + `Solver::stamp_body_systems()`; stamping factored into shared `stamp_body_system` helper (behavior-identical).
+- `avbd-solver/Cargo.toml`: optional `wgpu = "=30.0.2"` (std/vulkan/wgsl) + `futures = "=0.3.34"` behind `gpu = ["dep:wgpu", "dep:futures"]`.
+- Two verification tests: GPU vs CPU on the same stamped systems (1e-5 tolerance, finiteness + non-zero-delta checks) and static-body passthrough; both skip gracefully without Vulkan.
+
+**Key issues fixed along the way** (naga 30.0.2's WGSL dialect ≠ spec WGSL):
+1. `read_only` → `read` storage access token
+2. `built-in.global_invocation_id` → `fn main(@builtin(global_invocation_id) id: vec3<u32>)` parameter
+3. Swizzle assignment (`out[i].xyz = v`) → whole-`vec4` writes
+4. Input buffer needed `COPY_DST` for `queue.write_buffer`
+
+**Validation**
+- `cargo build --workspace`: ✅ (default features, no wgpu in build graph)
+- `cargo build -p avbd-solver --features gpu`: ✅ no warnings in new code
+- `cargo test -p avbd-solver --features gpu --lib`: **149 passed, 0 failed** (147 baseline + 2 new GPU tests, both executed on the RTX 3080)
+- `cargo test --workspace`: **160 passed, 0 failed** — all existing tests intact, none removed or weakened
+- Progress log updated: US-020 section appended, 2 new patterns added to the `Codebase Patterns` section
+- No git commits made
+
+<promise>COMPLETE</promise>
