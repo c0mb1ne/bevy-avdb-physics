@@ -1,0 +1,181 @@
+# Iteration 23 Log
+
+## Metadata
+
+- **Task ID**: US-023
+- **Task Title**: Mass-ratio sweep
+- **Description**: As a developer, I want a mass-ratio sweep (1:1 up to 50,000:1), so that I can validate the solver's robustness on extreme mass ratios (paper Fig. 7).
+- **Status**: completed
+- **Task Completed**: No
+- **Promise Detected**: No
+- **Started At**: 2026-12-05T07:16:07.189Z
+- **Ended At**: 2026-12-05T07:45:25.216Z
+- **Duration**: 29m 18s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ ls /home/combine/agent/physics
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/avbd-solver/src /home/combine/agent/physics/avbd-bevy/src /home/combi...
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+Let me look at the existing pendulum implementation and the solver API, since the mass-ratio sweep builds on the pendulum scene (US-004).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[shell][0m $ grep -rn "mass_ratio\|mass ratio\|50_000\|50000" /home/combine/agent/physics/avbd-solver/src /home/c...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/logs/us022-convergence-sweep.md[0m
+[94m[shell][0m $ sed -n '590,660p' /home/combine/agent/physics/tasks/prd.json
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m pattern: [96mfn body\(|mod tests|fn params\([0m
+Now let me look at the solver.rs test module structure, especially the US-022 convergence sweep tests which are the closest precedent.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96m^    fn t3[0-9]|^    fn |^mod tests|^    fn build_|^    fn sweep_|^    fn energy_of|^    fn contact_counts|^    fn print_body_table[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I have the full picture now. Let me check the test runtime of the existing pendulum test (100 steps × 500 iterations) to size the sweep, and confirm which `t*` test prefixes are free.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t3[0-9]_[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t18_pendulum_heavy_end_50000_to_1_...
+The t18 pendulum test takes ~10 s (100 steps × 500 iterations). Let me measure the full current test suite baseline before designing the sweep size.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -15
+The full suite runs in ~10.5 s. Now let me check the `body` test helper in joint.rs to mirror the exact construction, and check the `RigidBody::new` signature.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m pattern: [96mpub fn new|pub struct RigidBody|orientation[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+I have everything I need. Now let me implement the mass-ratio sweep. I'll add the scene builder, sweep helper, and test to `solver.rs` (following the US-022 `sweep_convergence` pattern, using the free `t35` prefix).
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me build and run the new test to capture the metrics and measure runtime:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t35_mass_ratio_sweep_pendulum -- -...
+All six ratios passed and the metrics are reasonable. However, this test takes about 60 seconds (10 seconds per ratio × 6), which is a 6x increase in the suite time. To see when the stretching transient peaks, let me investigate the per-step deviation profile so I can shorten the step window without missing the transient:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t35_probe_stretch_profile -- --noc...
+The stretching transient peaks early (~step 50) then oscillates low. Let me verify the displacement/swing metric also holds at a shorter window before finalizing the step count:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t35_probe_stretch_profile -- --noc...
+The stretch transient peaks at step 50 (0.0335) and the swing exceeds 1.0 by step 30. The 100-step window (matching the existing t18 pendulum test) comfortably captures both. Let me remove the probe test and keep the sweep at 100 steps for consistency with the established pendulum test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The probe is removed and the sweep is finalized at 100 steps. Now let me run the sweep test to capture the final metrics:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t35_mass_ratio_sweep_pendulum -- -...
+All 6 ratios passed. I'll check how `Joint::constraint_error` is defined so that the documentation accurately explains the metrics, and then verify the `energy_of` helper:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn constraint_error[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+The constraint error is the world-space attachment-point distance (summed over 49 joints). Now let me review the rest of the US-022 doc to match its structure:
+
+[94m[read][0m [95m/home/combine/agent/physics/logs/us022-convergence-sweep.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/logs/us022-convergence-sweep.md[0m
+Now let me check the `.ralph-tui/progress.md` structure to see how US-022 was recorded:
+
+[94m[grep][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m pattern: [96mUS-022|US-021|US-019|US-020|## 2026-12[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Let me check the top of `progress.md` to see the Codebase Patterns section:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+I have everything I need. Now let me write the results document:
+
+[94m[write][0m [95m/home/combine/agent/physics/logs/us023-mass-ratio-sweep.md[0m "# US-023: Mass-ratio sweep (1:1 to 50,000:1)
+
+This document records a mass-ratio sweep of the 50-link pendulum (paper Fig. 7),
+validating the solver's robustness on extreme mass ratios: the heavy end ... (6049 chars)"
+Now let me add the codebase pattern and the US-023 section to `progress.md`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me run the full validation — build and test the workspace:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^warning|^error|Finished|s...
+Build is clean. Now the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|running|FAILED|...
+All 166 tests pass (153 solver + 13 bevy, 0 failed). Let me do a final review of the added code to make sure it's clean:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The code is clean. However, my doc comment contains a claim that I haven't verified yet (the claim that with 100 iterations it stretches by about 40%). Let me verify it with a simple probe:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver --lib t35_probe_100_iters -- --nocapture...
+Verified: at 100 iterations, the 50,000:1 case stretches by 16% (not ~40%). Let me fix the doc comment with the accurate number and remove the probe:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now remove the probe test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me clean up the doc comment phrasing for a permanent comment:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me add the verified 100-iteration finding to the document as supporting evidence:
+
+[94m[edit][0m [95m/home/combine/agent/physics/logs/us023-mass-ratio-sweep.md[0m
+Now renumber the remaining observations:
+
+[94m[edit][0m [95m/home/combine/agent/physics/logs/us023-mass-ratio-sweep.md[0m
+Now let me do the final validation — build and the solver test suite (the bevy t05 test shells out to the full suite, which I already confirmed green):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^warning|^error|Finished" ...
+Let me confirm no probe test remains and do a final git status to report changed files:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && echo "--- probe test check ---" && grep -rn "probe" avbd-solver/sr...
+Let me check what changed in `prd.json` (I don't recall modifying it):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff tasks/prd.json | head -40
+`prd.json` only has an engine timestamp update — not mine. But I notice `logs/us023-mass-ratio-sweep.md` isn't in git status. Let me verify the file exists and how `logs/` is tracked:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && ls -la logs/us023-mass-ratio-sweep.md && echo "--- is logs tracked...
+`logs/` is git-ignored (consistent with the other log files like `us022-convergence-sweep.md`), so the new doc follows the established convention. Now let me check the beads task tracker for US-023 so I can close it per the session protocol:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && bd show US-023 2>&1 | head -30 || echo "bd show failed"
+[94m[shell][0m $ cd /home/combine/agent/physics && which bd || ls -la ~/.local/bin/bd ~/.cargo/bin/bd 2>/dev/null || ...
+[94m[shell][0m $ cd /home/combine/agent/physics && /home/combine/.local/bin/bd show US-023 2>&1 | head -40
+[94m[shell][0m $ /home/combine/.local/bin/bd ready 2>&1 | head -30
+[94m[shell][0m $ cd /home/combine/agent/physics && /home/combine/.local/bin/bd list 2>&1 | head -60
+[94m[shell][0m $ /home/combine/.local/bin/bd list --all 2>&1 | head -40
+The beads DB only contains the epic (`physics-ul1`) — US-023 is tracked via the PRD, not as a beads issue, so there's nothing to close in beads. 
+
+Let me run one final full workspace test to confirm the final code state (after removing the probe) is green end-to-end, since the bevy `t05` test shells out to the full suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|running [0-9]+ ...
+All green on the final state: **166 passing, 0 failed** (153 solver incl. the new `t35`, 13 bevy incl. the `t05` suite-gate test).
+
+## US-023 (Mass-ratio sweep) — complete
+
+### What I did
+Implemented the mass-ratio sweep in `avbd-solver/src/solver.rs` (following the US-022 `sweep_convergence` pattern, using the free `t35` prefix):
+
+- **`build_pendulum_scene(mass_ratio)`** — builds the 50-link pendulum (fixed anchor, 48 unit-mass links, heavy end ball at `mass_ratio`; 49 infinite-stiffness linear-only ball-socket joints with zero angular stiffness; chain tilted 30° about Z, released from rest). Mirrors the existing t18 pendulum construction.
+- **`sweep_mass_ratio(steps, iterations)`** — sweeps ratios **{1, 10, 100, 1000, 10000, 50000}**, and per ratio records: max segment deviation over the whole run, max end-ball displacement, summed joint constraint error, and total energy. Asserts finiteness of position/velocity/orientation/angular velocity **at every step**, max segment deviation < 10% of rest, ball swings (>1.0), finite metrics, and the anchor stays put.
+- **`t35_mass_ratio_sweep_pendulum`** — runs the sweep at 100 steps × 500 iterations (the pendulum scene's iteration count).
+
+### Results
+| ratio | max seg dev | max ball disp | constraint error |
+|---|---|---|---|
+| 1 | 0.0145 | 7.07 | 0.012 |
+| 10000 | 0.0151 | 6.66 | 0.273 |
+| 50000 | 0.0335 | 6.60 | 0.616 |
+
+All values finite at every step; no segment exceeds 3.35% of rest length (tolerance 10%); the ball swings at every ratio. Documented in **`logs/us023-mass-ratio-sweep.md`** with the full table, observations (stretching transient peaks ~step 50 and doesn't accumulate; constraint error grows with ratio but stays small), and verdict.
+
+### Verification
+- `cargo build --workspace` — clean, no new warnings
+- `cargo test --workspace` — **153 solver + 13 bevy = 166 passing, 0 failed** (baseline 165 + 1 new; no existing tests removed or weakened)
+
+### Files changed
+- `avbd-solver/src/solver.rs` — `t35_mass_ratio_sweep_pendulum` + `build_pendulum_scene` / `sweep_mass_ratio` helpers
+- `logs/us023-mass-ratio-sweep.md` — **new** (git-ignored, matching the other logs)
+- `.ralph-tui/progress.md` — added US-023 section + one new codebase pattern
+
+### Notes
+- **No beads issue exists for US-023** (the beads DB only holds the `physics-ul1` epic; US-023 is tracked in the PRD), so there was nothing to close in the tracker.
+- **No git commits made** (per the conservative profile and your instruction). If you'd like, I can commit or run `bd dolt push`, but I've left the working tree as-is.

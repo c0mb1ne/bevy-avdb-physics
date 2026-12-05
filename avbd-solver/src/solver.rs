@@ -2158,4 +2158,174 @@ mod tests {
         // error as VBD at every iteration count.
         sweep_convergence("flag", -5.0, 60, true, build_flag_scene);
     }
+
+    /// 50-link pendulum (same setup as the t18 pendulum test): a fixed anchor
+    /// (mass 0), 48 unit-mass links, and a heavy end ball carrying
+    /// `mass_ratio` times the link mass. The whole chain is tilted 30° about Z
+    /// and released from rest. Adjacent bodies are joined by linear-only
+    /// infinite-stiffness joints (`stiffness_ang = 0.0`), so the links rotate
+    /// and swing freely.
+    fn build_pendulum_scene(mass_ratio: f32) -> (Vec<RigidBody>, Vec<Box<dyn Force>>) {
+        const N: usize = 50;
+        const TILT: f32 = 30.0 * std::f32::consts::PI / 180.0;
+        let tilt = Quat::from_axis_angle(Vec3::Z, TILT);
+        let mut bodies = Vec::with_capacity(N);
+        for i in 0..N {
+            let density = if i == 0 {
+                0.0 // fixed anchor
+            } else if i == N - 1 {
+                mass_ratio // heavy end ball
+            } else {
+                1.0
+            };
+            // Tilt the whole chain about Z so the ball swings on release.
+            let pos = Vec3::new((i as f32) * TILT.sin(), -(i as f32) * TILT.cos(), 0.0);
+            let mut body = RigidBody::new(
+                Vec3::new(1.0, 1.0, 1.0),
+                density,
+                0.5,
+                pos,
+                Vec3::ZERO,
+            );
+            body.orientation = tilt;
+            bodies.push(body);
+        }
+        // Linear-only infinite-stiffness joints: the centers stay 1 unit apart
+        // while the links rotate freely (no angular stiffness, no fracture).
+        let r_a = Vec3::new(0.0, -0.5, 0.0);
+        let r_b = Vec3::new(0.0, 0.5, 0.0);
+        let mut forces: Vec<Box<dyn Force>> = Vec::with_capacity(N - 1);
+        for i in 0..N - 1 {
+            forces.push(Box::new(Joint::new(
+                &bodies,
+                Some(i),
+                i + 1,
+                r_a,
+                r_b,
+                f32::INFINITY, // infinite linear stiffness
+                0.0, // no angular stiffness -> links rotate and swing freely
+                f32::INFINITY, // no fracture
+            )));
+        }
+        (bodies, forces)
+    }
+
+    /// US-023: mass-ratio sweep of the 50-link pendulum (paper Fig. 7).
+    ///
+    /// For each mass ratio `r` in [1, 10, 100, 1000, 10000, 50000] (the end
+    /// ball's mass relative to each unit-mass link), a fresh pendulum solver is
+    /// built and stepped for `steps` timesteps with `iterations` block-descent
+    /// iterations per step. Per ratio, the recorded metrics are:
+    ///   - max segment deviation from rest length over the whole run
+    ///     (no excessive stretching),
+    ///   - max displacement of the end ball from its start position (it must
+    ///     swing),
+    ///   - total joint constraint error at the final step,
+    ///   - total energy at the final step.
+    ///
+    /// The iteration count must be high enough (500, matching the pendulum
+    /// scene) for the extreme 50,000:1 ratio to stay within the stretch
+    /// tolerance — at 100 iterations the end ball's weight stretches segments
+    /// to ~16% of rest length, past the 10% tolerance.
+    fn sweep_mass_ratio(steps: usize, iterations: usize) {
+        const N: usize = 50;
+        const REST: f32 = 1.0;
+        /// A segment may not stretch or compress by more than 10% of rest length.
+        const SEG_TOL: f32 = 0.1;
+        /// The heavy ball must move by more than this to count as swinging.
+        const SWING_EPS: f32 = 1.0;
+        let ratios = [1.0, 10.0, 100.0, 1_000.0, 10_000.0, 50_000.0];
+        for &ratio in &ratios {
+            let (bodies, forces) = build_pendulum_scene(ratio);
+            let mut solver = Solver::new(bodies, forces);
+            solver.iterations = iterations;
+            let ball_start = solver.bodies[N - 1].position;
+            let mut max_seg_dev = 0.0f32;
+            let mut max_displacement = 0.0f32;
+            for _ in 0..steps {
+                solver.step();
+                // All positions, velocities and orientations stay finite.
+                for body in &solver.bodies {
+                    assert!(
+                        body.position.is_finite(),
+                        "mass ratio {}: body position not finite: {:?}",
+                        ratio,
+                        body.position
+                    );
+                    assert!(
+                        body.velocity.is_finite(),
+                        "mass ratio {}: body velocity not finite: {:?}",
+                        ratio,
+                        body.velocity
+                    );
+                    assert!(
+                        body.orientation.is_finite(),
+                        "mass ratio {}: body orientation not finite: {:?}",
+                        ratio,
+                        body.orientation
+                    );
+                    assert!(
+                        body.angular_velocity.is_finite(),
+                        "mass ratio {}: body angular velocity not finite: {:?}",
+                        ratio,
+                        body.angular_velocity
+                    );
+                }
+                for i in 0..N - 1 {
+                    let d = (solver.bodies[i].position - solver.bodies[i + 1].position).length();
+                    max_seg_dev = max_seg_dev.max((d - REST).abs());
+                }
+                let d = (solver.bodies[N - 1].position - ball_start).length();
+                max_displacement = max_displacement.max(d);
+            }
+            let constraint_error: f32 = solver
+                .forces
+                .iter()
+                .map(|f| f.constraint_error(&solver.bodies))
+                .sum();
+            let (ke, pe, total) = energy_of(&solver);
+            println!(
+                "[US-023] mass_ratio={:<8} max_seg_dev={:<9} max_displacement={:<13} constraint_error={:<9} ke={:<9} pe={:<9} total={:.6}",
+                ratio, max_seg_dev, max_displacement, constraint_error, ke, pe, total
+            );
+            // 1. No excessive stretching: every segment stays within tolerance
+            //    of rest length over the whole run.
+            assert!(
+                max_seg_dev < SEG_TOL,
+                "mass ratio {}: a segment stretched by more than the tolerance: max deviation = {} (tol = {})",
+                ratio, max_seg_dev, SEG_TOL
+            );
+            // 2. The heavy end ball swings (its position varies over time).
+            assert!(
+                max_displacement > SWING_EPS,
+                "mass ratio {}: end ball did not swing: max displacement = {} (expected > {})",
+                ratio, max_displacement, SWING_EPS
+            );
+            // 3. All metric values are finite.
+            assert!(
+                constraint_error.is_finite() && ke.is_finite() && pe.is_finite() && total.is_finite(),
+                "mass ratio {}: energy/constraint error not finite",
+                ratio
+            );
+            // 4. The fixed anchor never moves.
+            assert!(
+                solver.bodies[0].position.is_finite()
+                    && (solver.bodies[0].position - Vec3::ZERO).length() < 1e-9,
+                "mass ratio {}: anchor moved: {:?}",
+                ratio,
+                solver.bodies[0].position
+            );
+        }
+    }
+
+    #[test]
+    fn t35_mass_ratio_sweep_pendulum() {
+        // Paper Fig. 7: the 50-link pendulum swept over mass ratios 1:1 up to
+        // 50,000:1. 500 iterations keep every segment within 10% of rest
+        // length at the extreme ratio (the pendulum scene's choice); 100 steps
+        // (~1.67 s of simulation) cover the release transient — the stretching
+        // transient peaks around step 50 for the extreme ratio — and part of the
+        // first swing.
+        sweep_mass_ratio(100, 500);
+    }
 }

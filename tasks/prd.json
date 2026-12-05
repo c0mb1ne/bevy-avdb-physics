@@ -619,12 +619,13 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
       "priority": 31,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "dependsOn": [
         "US-002",
         "US-010"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-034",
@@ -637,11 +638,12 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
       "priority": 32,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "dependsOn": [
         "US-023"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-024",
@@ -704,6 +706,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-05T07:16:05.868Z"
+    "updatedAt": "2026-12-05T08:57:58.649Z"
   }
 }

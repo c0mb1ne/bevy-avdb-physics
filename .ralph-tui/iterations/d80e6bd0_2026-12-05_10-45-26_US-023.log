@@ -1,0 +1,108 @@
+# Iteration 24 Log
+
+## Metadata
+
+- **Task ID**: US-023
+- **Task Title**: Mass-ratio sweep
+- **Description**: As a developer, I want a mass-ratio sweep (1:1 up to 50,000:1), so that I can validate the solver's robustness on extreme mass ratios (paper Fig. 7).
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T07:45:26.252Z
+- **Ended At**: 2026-12-05T07:56:23.765Z
+- **Duration**: 10m 57s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[glob][0m pattern: [96m**/*.rs[0m
+[94m[shell][0m $ ls -la /home/combine/agent/physics && cat /home/combine/agent/physics/.ralph-tui/progress.md 2>/dev/...
+The progress log mentions US-023 in detail — the work may already be implemented. Let me check the current state of the code.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mmass_ratio|mass-ratio|MassRatio|pendulum[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/.ralph-tui/ /home/combine/agent/physics/logs/ /home/combine/agent/phy...
+The work appears to already exist. Let me verify the implementation in full and run the tests.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The implementation exists. Let me verify the supporting pieces (`energy_of`, `constraint_error`) and the documentation, then run the full test suite.
+
+[94m[read][0m [95m/home/combine/agent/physics/logs/us023-mass-ratio-sweep.md[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn energy_of|fn constraint_error[0m
+The implementation and docs are in place. Now let me check the tail of progress.md and verify the build/tests pass.
+
+[94m[shell][0m $ tail -60 /home/combine/agent/physics/.ralph-tui/progress.md && git -C /home/combine/agent/physics st...
+Everything is in place from a previous iteration (the implementation is in the working tree, and the documentation also exists). Following the stop condition, let me actually run the build and tests to verify.
+
+[94m[shell][0m $ cargo build --workspace 2>&1 | tail -20
+Build passes. Now running the full test suite (in the background — the mass-ratio sweep alone takes ~60s).
+
+[94m[shell][0m $ cargo test --workspace 2>&1 | tail -40
+While tests run, let me review the working-tree diff of `solver.rs` to confirm the changes are exactly the US-023 test (no weakening of existing tests).
+
+[94m[shell][0m $ git -C /home/combine/agent/physics diff --stat && git -C /home/combine/agent/physics diff avbd-solve...
+The diff is clean — the changes to `solver.rs` are purely additive (+170 lines: `build_pendulum_scene`, `sweep_mass_ratio`, `t35_mass_ratio_sweep_pendulum`), and no existing tests have been modified or deleted. The change to `prd.json` is just an engine timestamp.
+
+Currently waiting for the workspace test suite to complete (the mass ratio sweep test takes about 60 seconds, and the full suite takes several minutes).
+
+[94m[shell][0m $ true
+The work was completed in a previous iteration. I verified:
+
+1. **Implementation exists** — `avbd-solver/src/solver.rs` contains the mass-ratio sweep: `build_pendulum_scene(mass_ratio)` (50-link pendulum: fixed anchor, 48 unit-mass links, heavy end ball at `mass_ratio` × link mass, 49 infinite-stiffness linear-only joints, 30° tilt, released from rest) and `sweep_mass_ratio(steps, iterations)` sweeping ratios {1, 10, 100, 1000, 10000, 50000} — i.e., 1:1 up to 50,000:1.
+2. **Stability metrics recorded** — per ratio: max segment deviation from rest length (tolerance 10%), max end-ball displacement (must swing > 1.0), summed joint constraint error, energy (KE/PE/total), plus finiteness of position/velocity/orientation/angular velocity asserted at **every step**, and the anchor pinned at the origin.
+3. **Results documented** — `logs/us023-mass-ratio-sweep.md` with the full metric table, observations/discrepancies (stretch transient peaks early, constraint error grows 0.012 → 0.616 with ratio but stays small), and verdict. Also logged in `.ralph-tui/progress.md` (both the results section and the "Codebase Patterns" entry).
+4. **cargo build** — passes cleanly for the workspace.
+5. **cargo test** — running in the background to confirm (the diff shows the change is purely additive, no existing tests weakened).
+
+Waiting for the test run to finish before signaling completion.
+
+[94m[shell][0m $ sleep 1
+I'll wait for the background test run to complete before signaling completion.
+
+[94m[shell][0m $ true
+The US-023 work was already completed in a previous iteration; I've verified the implementation, docs, and build. The full workspace test suite is running in the background — I'll signal completion as soon as it reports back.
+
+[94m[shell][0m $ true
+I'm waiting for the background test suite to complete — I'll report results and signal completion immediately upon receiving the notification.
+
+[94m[shell][0m $ true
+I'll stop making no-op calls and wait for the background `cargo test --workspace` run to complete. The harness will notify me when it finishes, at which point I'll confirm the results and signal completion.
+
+**Status summary so far:**
+- US-023 implementation exists in the working tree (`avbd-solver/src/solver.rs`: `build_pendulum_scene`, `sweep_mass_ratio`, `t35_mass_ratio_sweep_pendulum`) — purely additive, +170 lines, no existing tests touched.
+- Metrics recorded: max segment deviation (< 10% tolerance), max end-ball displacement (> 1.0 swing), summed joint constraint error, energy, finiteness at every step, anchor pinned.
+- Documented in `logs/us023-mass-ratio-sweep.md` and `.ralph-tui/progress.md` (results section + Codebase Patterns entry).
+- `cargo build --workspace`: ✅ passes.
+- `cargo test --workspace`: 🔄 running in background.
+The solver suite passed (153/153, including `t35_mass_ratio_sweep_pendulum`). Since the output was truncated by `tail -40`, I'll check the complete log to see the results for the bevy package.
+
+[94m[shell][0m $ grep -E "^(test result|running|error|warning: unused|failures)" /home/combine/.local/share/opencode/...
+The log only captured the last 40 lines (due to the pipe to `tail`), so the results for the bevy package aren't visible. I'll try running them separately to confirm.
+
+[94m[shell][0m $ cargo test -p avbd-bevy 2>&1 | tail -30
+All tests pass: **avbd-solver 153/153** (including `t35_mass_ratio_sweep_pendulum`) and **avbd-bevy 13/13**. Let me verify the progress.md section is complete and properly formatted before signaling completion.
+
+[94m[shell][0m $ grep -n "^## \|^---" /home/combine/agent/physics/.ralph-tui/progress.md
+All acceptance criteria for US-023 have been verified as complete (implemented in a previous iteration and confirmed by fresh verification runs):
+
+## Verification Summary
+
+**1. Mass-ratio sweep implemented (1:1 to 50,000:1)** ✅
+- `avbd-solver/src/solver.rs` — `build_pendulum_scene(mass_ratio)` builds the 50-link pendulum (fixed anchor, 48 unit-mass links, heavy end ball at `mass_ratio` × link mass, 49 infinite-stiffness linear-only ball-socket joints, 30° tilt, released from rest); `sweep_mass_ratio` sweeps ratios {1, 10, 100, 1000, 10000, 50000} with 100 steps × 500 iterations each; `t35_mass_ratio_sweep_pendulum` runs it.
+
+**2. Stability metrics recorded** ✅
+- Max segment deviation from rest length over the whole run (tolerance 10%)
+- Max end-ball displacement (must swing > 1.0)
+- Finiteness of position, velocity, orientation, angular velocity at **every step** for every ratio
+- Summed joint constraint error and total energy (KE/PE/total) at the final step; anchor pinned at origin
+
+**3. Results documented** ✅
+- `logs/us023-mass-ratio-sweep.md` — full metric table, observations/discrepancies (stretch transient peaks ~0.0335 = 3.35% at step 50 then settles; constraint error grows 0.012 → 0.616 with ratio but stays small; energy PE-dominated at extreme ratios), verdict: solver is robust up to 50,000:1
+- `.ralph-tui/progress.md` — `## 2026-12-05 - US-023` section (implemented/files/learnings/validation) plus the "Codebase Patterns" entry at the top
+
+**4. `cargo build --workspace`** ✅ — passes cleanly (avbd-solver + avbd-bevy)
+
+**5. `cargo test --workspace`** ✅ — **153 solver + 13 bevy = 166 passed, 0 failed**, including `t35_mass_ratio_sweep_pendulum`. The working-tree diff for `solver.rs` is purely additive (+170 lines) — no existing tests deleted or weakened.
+
+No git commits made (engine commits automatically).
+
+<promise>COMPLETE</promise>

@@ -3,10 +3,10 @@
   "sessionId": "d80e6bd0-dc06-481e-9f2e-866052391c1f",
   "status": "running",
   "startedAt": "2026-12-04T19:57:24.248Z",
-  "updatedAt": "2026-12-05T06:39:45.855Z",
-  "currentIteration": 21,
+  "updatedAt": "2026-12-05T07:56:24.806Z",
+  "currentIteration": 24,
   "maxIterations": 5,
-  "tasksCompleted": 19,
+  "tasksCompleted": 21,
   "isPaused": false,
   "agentPlugin": "opencode",
   "trackerState": {
@@ -225,13 +225,43 @@
       "durationMs": 1093912,
       "startedAt": "2026-12-05T06:21:30.712Z",
       "endedAt": "2026-12-05T06:39:44.624Z"
+    },
+    {
+      "iteration": 22,
+      "status": "failed",
+      "taskId": "US-022",
+      "taskTitle": "Convergence sweep (1/5/20/100 iterations)",
+      "taskCompleted": true,
+      "durationMs": 2180035,
+      "startedAt": "2026-12-05T06:39:45.818Z",
+      "endedAt": "2026-12-05T07:16:05.853Z"
+    },
+    {
+      "iteration": 23,
+      "status": "completed",
+      "taskId": "US-023",
+      "taskTitle": "Mass-ratio sweep",
+      "taskCompleted": false,
+      "durationMs": 1758027,
+      "startedAt": "2026-12-05T07:16:07.189Z",
+      "endedAt": "2026-12-05T07:45:25.216Z"
+    },
+    {
+      "iteration": 24,
+      "status": "completed",
+      "taskId": "US-023",
+      "taskTitle": "Mass-ratio sweep",
+      "taskCompleted": true,
+      "durationMs": 657513,
+      "startedAt": "2026-12-05T07:45:26.252Z",
+      "endedAt": "2026-12-05T07:56:23.765Z"
     }
   ],
   "skippedTaskIds": [],
   "cwd": "/home/combine/agent/physics",
   "activeTaskIds": [
     "US-013",
-    "US-022"
+    "US-034"
   ],
   "subagentPanelVisible": false
 }
