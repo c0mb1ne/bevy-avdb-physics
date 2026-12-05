@@ -57,6 +57,9 @@ after each iteration and it's included in prompts for context.
 - **Point-contact sequential-impulse tipping artifact (US-034, `avbd-solver/src/sequential_impulse.rs`)** — when comparing AVBD against a from-scratch Box2D-style sequential-impulse solver on the friction-slide scene (paper Fig. 11), the SI solver's friction impulses applied at the four bottom corners produce a net torque about the axis perpendicular to the slide. A point-contact solver cannot redistribute the normal force across the contact face to balance that torque (a real block's normal force shifts toward the leading edge and stays flat), so the block tilts (up to ~0.24 rad at μ=0.1), lifts its back edge, slides on only two contacts, and the effective friction drops below μ·N — the stopping distance overshoots the analytic value by +7.5% to +13.8%, and the overshoot grows with μ (the friction torque scales with μ·N). AVBD's augmented-Lagrangian manifold distributes the normal force across all four contacts and balances the torque, so the block stays flat (tilt 0.0 rad) and comes fully to rest (|v| ≈ 1e-5). A point-contact SI solver is therefore a *legitimate* reference that behaves differently — document the discrepancy rather than treating it as a bug; do not "fix" it by removing the tipping.
 - **Cross-solver comparison tests (US-034)** — build the identical scene with a shared helper (`friction_slide_scene(mu)` — ground `(100,1,100)` mass 0 friction μ at origin; unit cube mass 1 friction μ at `(0,1,0)` with v0 `(5,0,0)`), run both solvers for the same step count (600 × dt=1/60) and print the metrics (stopping distance + deviation from the analytic `d = v0²/(2·μ·g)`), so they can be pasted into the `logs/` doc. Assert only invariants that hold for *both* solvers (finiteness every step, ground never moves, stopping distance decreases with μ); leave solver-specific behavior (residual velocity, tilt, sideways drift) as printed output with relaxed bounds. This follows the US-033 pattern (assert finiteness + robust sanity checks, never the exact values). Note the methodological difference: the SI solver applies full gravity every step and cancels it via normal impulses, while AVBD applies gravity × `accel_weight` (zero when supported by the ground) — state this in any comparison doc.
 - **Documented defaults must be verified against the code, not the paper (US-024)** — the paper's Table 2 lists "used" values β = 10, α = 0.95, γ = 0.99, but the C++ `Solver::defaultParams` uses βLin = 10000, βAng = 100, α = 0.99, γ = 0.999; the C++ comment explains the demo's larger β "depends on the length, mass, and constraint function scales (ie units) of your simulation". The Rust `Solver::new()` mirrors the C++ demo exactly, so README defaults come from `Solver::new()` (guarded by the `t14_solver_new_uses_cpp_default_params` test) plus the `const`s in `manifold.rs`/`joint.rs` — and the README should explicitly note the paper deviation rather than silently picking one source.
+- **Performance measurements via a scratch crate with a path dependency (US-025)** — to measure step cost at arbitrary body counts/iteration counts without touching the repo (the Criterion bench is fixed at 5,000 boxes / 4 iterations), create a throwaway crate in `/tmp` with `avbd-solver = { path = "/home/combine/agent/physics/avbd-solver" }`, build with `CARGO_TARGET_DIR=/home/combine/agent/physics/target cargo build --release --offline` (reuses the workspace's compiled deps), and time `Solver::step()` with 60 warmup steps + a best-of-3 measurement (matching the best-of-3 convention in `broad_phase.rs` tests). The public API surface needed is just `Solver::new(bodies, vec![])`, `solver.iterations`, `solver.step()`, `solver.forces.len()`, and `RigidBody::new(size, density, friction, position, velocity)`. Reuse the benchmark's exact scene builder (50×50×2 grid, 1.1 spacing, unit cubes) truncated to N bodies so the numbers are comparable with the Criterion benchmark.
+- **The canonical 5,000-box grid has no active contacts — the layers fall *together*, not through each other (US-025)** — both layers have identical mass and gravity, so they accelerate identically and the 1.1 center spacing is preserved forever; the boxes never overlap and `forces` stays 0 for the entire run. The README previously said the layers "fall through each other" — inaccurate; the measured `forces = 0` confirms the correct story. Performance numbers for the canonical grid therefore exclude contact-solve cost entirely (that cost is covered by the "with a ground" stress-test note: ~430 ms/step sequential).
+- **README FPS columns are a physics-only ceiling, not measured app FPS (US-025)** — compute `FPS = 1000 / step_time_ms` (the maximum frame rate physics alone can sustain) and label it as such; the actual app FPS also depends on Bevy rendering, which was not measured.
 
 ---
 
@@ -758,4 +761,36 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (no new warnings; only the pre-existing unused dev-dep `criterion` warning).
 - `cargo test --workspace`: 155 solver + 13 bevy = 168 passing, 0 failed (no tests added, removed, or weakened — documentation-only change).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-025
+
+### What was implemented
+- README already existed (from US-024) with the workspace table, parameter table, and a basic Performance section; this story completed it:
+  - **`## Usage`** section (replacing the bare "Building, testing, benchmarking" heading):
+    - *Building, testing, benchmarking* — the existing `cargo build`/`cargo test`/`cargo bench` commands.
+    - *Running the app* — `cargo run --package avbd-bevy`; describes the rendered flag scene (paper Fig. 5), the fixed-timestep frame-rate-independent simulation.
+    - *User interface* — `G` key toggles the debug draw (contact markers, constraint-normal lines, velocity arrows); notes the fixed camera and that the box pile / pendulum scenes exist as headlessly verified reference scenes (with the box pile's left-mouse drag interaction documented).
+  - **`## Performance`** restructured into subsections:
+    - *Criterion benchmark* — the pre-existing benchmark table (5,000 boxes, 4 iterations, sequential vs parallel).
+    - *Iterations vs. stability* — **new** table (AVBD vs VBD constraint error after 60 steps on the flag scene at 1/5/20/100 iterations) taken from the US-022 sweep, with a link to `logs/us022-convergence-sweep.md`.
+    - *Body count vs. FPS* — **new** table (step time + physics-only FPS ceiling at body counts 100/500/1,000/2,500/5,000, sequential and parallel, 4 iterations), measured in release with a throwaway scratch crate (best of 3 runs, 60-step warmup, same canonical-grid layout as the Criterion bench); includes the 10-iteration numbers for the 5,000-box case.
+    - *Notes* — the pre-existing notes, with one accuracy fix: the two layers of the canonical grid fall *together* (same mass/gravity, 1.1 spacing preserved, boxes never overlap) rather than "falling through each other".
+  - **`## References`** section — paper (DOI 10.1145/3731195), C++ reference implementation (`savant117/avbd-demo3d`), Bevy 0.20.
+- No source-code changes — documentation only.
+
+### Files changed
+- `README.md` — new `## Usage` (build/run/UI), restructured `## Performance` (added "Iterations vs. stability" and "Body count vs. FPS" tables), new `## References`, corrected the "no active contacts" note.
+- `.ralph-tui/progress.md` — this section + 3 new codebase patterns.
+
+### Learnings
+- **Measured, not remembered.** The body-count table numbers came from an actual release build of the canonical grid (e.g. 5,000 boxes / 4 iterations: 11.692 ms sequential, 11.495 ms parallel — consistent with the Criterion benchmark's ~10.6 ms), not copied from other logs. The scratch-crate method (path dependency + shared `CARGO_TARGET_DIR`) keeps the repo clean.
+- **The "fall through each other" claim in the old Performance note was wrong** — both layers have identical mass/gravity, so they fall together and the 1.1 spacing is preserved; `forces = 0` confirms no contacts ever form. Corrected to "fall together".
+- **Label derived metrics precisely.** The "FPS" column is `1000 ms / step time` — a physics-only ceiling, not a measured app FPS (rendering not included). Stated this explicitly in the table note.
+- **`bd` CLI is not installed in this environment** (`bd: command not found`); the `.beads` database exists but issue tracking had to be done via the PRD/progress.md files only.
+
+### Validation
+- `cargo build --workspace`: passes (no new warnings; only the pre-existing unused dev-dep `criterion` warning).
+- `cargo test --workspace`: 155 solver + 13 bevy = 168 passing, 0 failed (no tests added, removed, or weakened — documentation-only change).
+- `cargo clippy` / `cargo fmt`: not installed in the toolchain (offline environment) — build + test used as the quality gate, consistent with prior sessions.
 - No git commits made (engine commits automatically).

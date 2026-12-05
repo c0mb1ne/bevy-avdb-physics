@@ -1,0 +1,106 @@
+# Iteration 26 Log
+
+## Metadata
+
+- **Task ID**: US-024
+- **Task Title**: Document parameter table in README
+- **Description**: As a developer, I want to document the parameter table (paper Table 2) in the README with tuning guidance, so that users can tune the solver.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T08:57:59.804Z
+- **Ended At**: 2026-12-05T09:13:45.016Z
+- **Duration**: 15m 45s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[glob][0m pattern: [96m**/solver.cpp[0m
+[94m[glob][0m pattern: [96m**/README*[0m
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mdefaultParams|default_params|SolverParams[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/README.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now let me look at the C++ reference defaults and the relevant constants:
+
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mPENALTY_MIN|PENALTY_MAX|COLLISION_MARGIN|STICK_THRESH|penalty_min|penalty_max|collision_margin|stick_thresh[0m
+Let me check the PRD for US-024 and the C++ reference to verify the defaults:
+
+[94m[grep][0m [95m/home/combine/agent/physics/tasks[0m pattern: [96mUS-024[0m
+[94m[shell][0m $ find /tmp/opencode -name "solver.cpp" -o -name "solver.h" 2>/dev/null | head -5
+[94m[shell][0m $ grep -n "defaultParams\|PENALTY_MIN\|PENALTY_MAX\|COLLISION_MARGIN\|STICK_THRESH\|betaLin\|betaAng\|...
+[94m[shell][0m $ grep -n -A 15 "defaultParams" /tmp/opencode/avbd-demo3d/source/solver.cpp
+[94m[shell][0m $ sed -n '109,150p' /tmp/opencode/avbd-demo3d/source/solver.cpp
+All defaults verified. Now let me read the full PRD section for US-024:
+
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+[94m[shell][0m $ grep -n -i "beta\|penalty\|stabilization\|alpha\|gamma\|warmstart\|margin\|stick" /tmp/opencode/avbd...
+[94m[shell][0m $ grep -n -i "default\|hyperparameter" /tmp/opencode/avbd_paper.txt | head -20
+[94m[shell][0m $ sed -n '1405,1470p' /tmp/opencode/avbd_paper.txt
+[94m[shell][0m $ sed -n '1331,1410p' /tmp/opencode/avbd_paper.txt
+Let me check the paper citation details for the README link:
+
+[94m[grep][0m [95m/home/combine/agent/physics/README.md[0m pattern: [96mpaper|siggraph|arxiv[0m
+[94m[shell][0m $ grep -n -i "arxiv\|siggraph 2025\|doi" /tmp/opencode/avbd_paper.txt | head
+Now let me verify how `beta_lin`/`beta_ang` are actually used in the code to write accurate guidance:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mbeta_lin|beta_ang[0m
+Let me check what the Bevy app currently exposes for runtime parameter changes (to make the README accurate):
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96miterations|gravity|dt[0m
+All defaults are verified. Now I'll add the parameter table section to the README, between "Building, testing, benchmarking" and "Performance":
+
+[94m[edit][0m [95m/home/combine/agent/physics/README.md[0m
+Now let me run the quality gates — build and test:
+
+[94m[shell][0m $ cargo build --workspace 2>&1 | tail -5
+[94m[shell][0m $ cargo test --workspace 2>&1 | tail -30
+All solver tests passed. Let me confirm the full test summary across all crates:
+
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "^test result|Running|error|warning: unused" | head -20
+All green: avbd-solver 155 passed, avbd-bevy 13 passed, 0 failed. Let me review the final README section:
+
+[94m[read][0m [95m/home/combine/agent/physics/README.md[0m
+The README section is in place. Now let me check the end of progress.md to append the US-024 entry:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The file ends at line 737. Now I'll add the pattern to the Codebase Patterns section and append the US-024 entry:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+All entries appended. Let me run a final lint check (clippy) to be thorough, and verify the markdown table escapes:
+
+[94m[shell][0m $ git -C /home/combine/agent/physics diff --stat
+[94m[shell][0m $ echo "clippy exit: $?"
+Clippy isn't installed in this toolchain (no problem — the build and test gates passed). To confirm that the changes to prd.json weren't made by me, let me check what was changed:
+
+[94m[shell][0m $ git -C /home/combine/agent/physics diff tasks/prd.json
+All done. The only `prd.json` change is an engine timestamp update, not mine. 
+
+## Summary
+
+**US-024 — Document parameter table in README** is complete:
+
+**What was implemented**
+- Added a `## Solver parameters` section to `README.md` (between "Building, testing, benchmarking" and "Performance") containing:
+  - A parameter table with all 10 requested parameters (dt, gravity, iterations, betaLin, betaAng, alpha, gamma, PENALTY_MIN/MAX, COLLISION_MARGIN, STICK_THRESH), each with **default**, **what it controls**, **recommended range**, and **symptoms of mis-tuning**.
+  - A note that the defaults are the C++ reference `Solver::defaultParams` mirrored by `Solver::new()`, and that the paper's Table 2 "used" values (β = 10, α = 0.95, γ = 0.99) intentionally differ — the C++ source comment explains the demo's larger β depends on simulation units.
+  - A note on tunability: `dt`/`gravity`/`iterations`/`params` are public `Solver` fields settable per scene (flag and pendulum scenes demonstrate this); the penalty/collision constants are module-level `const`s.
+
+**Verification of documented defaults against code** (cross-checked the C++ reference `/tmp/opencode/avbd-demo3d/source/solver.cpp::defaultParams` and the Rust `Solver::new()` in `avbd-solver/src/solver.rs` — all match exactly):
+- dt = 1/60, gravity = −10, iterations = 10, beta_lin = 10000, beta_ang = 100, alpha = 0.99, gamma = 0.999, PENALTY_MIN = 1.0, PENALTY_MAX = 1e10, COLLISION_MARGIN = 0.01, STICK_THRESH = 1e-5
+
+**Quality gates**
+- `cargo build --workspace`: passes (no new warnings)
+- `cargo test --workspace`: **155 solver + 13 bevy = 168 passing, 0 failed** — no tests added, removed, or weakened (documentation-only change)
+
+**Files changed**
+- `README.md` — new "Solver parameters" section (+33 lines)
+- `.ralph-tui/progress.md` — US-024 entry + one new codebase pattern (documented defaults must be verified against the code, not the paper; `t14_solver_new_uses_cpp_default_params` is the guard)
+
+No git commits made (engine commits automatically).
+
+<promise>COMPLETE</promise>

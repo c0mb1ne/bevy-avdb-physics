@@ -15,13 +15,40 @@ The solver is the single source of truth for body state; no Rapier or other phys
 For the full algorithm summary, parameter defaults, and the C++→Rust port map see [`PLAN.md`](PLAN.md)
 and [`GOAL.md`](GOAL.md).
 
-## Building, testing, benchmarking
+## Usage
+
+### Building, testing, benchmarking
 
 ```sh
 cargo build --workspace   # build everything
 cargo test --workspace    # unit tests (avbd-solver + avbd-bevy)
 cargo bench --package avbd-solver --bench solver_step   # Criterion benchmarks
 ```
+
+### Running the app
+
+```sh
+cargo run --package avbd-bevy
+```
+
+This opens the "AVBD" window and renders the flag scene (paper Fig. 5): a 20-segment
+pole (ball joints + angular springs that resist bending) with a mass-spring cloth
+attached via infinite-stiffness joints, fluttering under a periodic wind. The
+solver steps at a fixed timestep (default `dt = 1/60` s) accumulated from frame
+time, so the simulation is frame-rate independent.
+
+### User interface
+
+| Key | Action |
+|-----|--------|
+| `G` | Toggle debug draw: contact-point markers, constraint-normal lines, and body velocity arrows, updated each frame from the solver state |
+
+The scene needs no other input: the flag flutters on its own. The camera is fixed
+at `(0, 3, 5)` looking at the origin (45° FOV). The box pile scene (left-mouse drag
+picks a body via `Solver::pick` and drives it to follow the cursor; see
+`avbd-bevy/src/box_pile.rs`) and the 50-link pendulum scene (`avbd-bevy/src/pendulum.rs`)
+are kept in the codebase as headlessly verified reference scenes; the live app
+renders the flag scene.
 
 ## Solver parameters
 
@@ -61,20 +88,60 @@ in this port and are not tunable at runtime.
 The Phase 7 target (see [`PLAN.md`](PLAN.md)) is **≥ 5,000 boxes @ 60 fps on a desktop CPU with
 ≤ 4 iterations** — a single `Solver::step()` must fit the ~16.67 ms frame budget.
 
-The Criterion benchmark (`avbd-solver/benches/solver_step.rs`) runs the canonical 5,000-box scene —
-a 50 × 50 × 2 grid of unit cubes at 1.1 spacing (~31,704 broad-phase candidate pairs per step) —
-with `iterations = 4`. Measured with [Criterion](https://criterion.rs) (median of 100 samples,
-release build, 16-core desktop CPU).
+### Criterion benchmark
+
+The Criterion benchmark (`avbd-solver/benches/solver_step.rs`) runs the canonical 5,000-box
+scene — a 50 × 50 × 2 grid of unit cubes at 1.1 spacing (~31,704 broad-phase candidate pairs
+per step) — with `iterations = 4`. Measured with [Criterion](https://criterion.rs) (median of
+100 samples, release build, 16-core desktop CPU).
 
 | Benchmark | Median time / step | 60 fps budget | Status |
 |-----------|--------------------|---------------|--------|
 | `Solver::step` (sequential) | ~10.62 ms `[10.571, 10.666]` | 16.67 ms | ✅ within budget |
 | `Solver::step_parallel` (rayon) | ~10.42 ms `[10.350, 10.502]` | 16.67 ms | ✅ within budget |
 
+### Iterations vs. stability
+
+Total constraint error (sum of per-force constraint violations) after 60 steps on the
+flag scene (paper Fig. 5 — a high stiffness-ratio case with infinite-stiffness joints
+against soft cloth springs):
+
+| iterations | AVBD constraint error | VBD constraint error | VBD / AVBD |
+|------------|-----------------------|----------------------|------------|
+| 1   | 1.463 | 7.977 | 5.45× |
+| 5   | 0.248 | 3.573 | 14.4× |
+| 20  | 0.085 | 2.547 | 30.1× |
+| 100 | 0.069 | 2.328 | 33.7× |
+
+The AVBD constraint error decreases monotonically with the iteration count, reaching
+near-convergence (`< 0.1`) by 20 iterations, while VBD (fixed penalty, no dual update)
+plateaus ~30× higher. The augmented-Lagrangian penalty ramp makes this advantage grow
+as the iteration count increases. Full sweep (flag + spring-ratio scenes, both methods):
+[`logs/us022-convergence-sweep.md`](logs/us022-convergence-sweep.md).
+
+### Body count vs. FPS
+
+Step cost on the canonical grid (unit cubes at 1.1 spacing, 2 layers, no ground — so no
+active contacts; see [Notes](#notes) below), release build, best of 3 runs. "FPS" is the
+physics-only ceiling: `1000 ms / step time` (i.e. the maximum frame rate physics alone can
+sustain, excluding rendering).
+
+| Body count | Step (sequential) | Step (parallel) | FPS (sequential) | FPS (parallel) |
+|------------|-------------------|-----------------|------------------|----------------|
+| 100 | 0.135 ms | — | ~7,400 | — |
+| 500 | 0.829 ms | — | ~1,200 | — |
+| 1,000 | 1.669 ms | — | ~599 | — |
+| 2,500 | 3.970 ms | 3.884 ms | ~252 | ~258 |
+| 5,000 | 11.692 ms | 11.495 ms | ~85.5 | ~87.0 |
+
+At the default `iterations = 10`, the 5,000-box step is 13.811 ms (sequential) /
+12.215 ms (parallel) — still within the 16.67 ms frame budget.
+
 ### Notes
 
 - **The canonical grid has no active contacts.** The scene has no ground; the two layers fall
-  through each other, so the force set stays empty (`forces = 0`) for the entire run. The measured
+  together at the same acceleration, so the 1.1 spacing between them is preserved and the boxes
+  never overlap — the force set stays empty (`forces = 0`) for the entire run. The measured
   time therefore reflects the per-step cost of the spatial-hash broad phase, body initialization,
   and the (empty) primal loop — **not** the cost of solving active contact manifolds.
 - **With a ground (active-contact stress test).** Adding a ground so all 5,000 boxes rest on it
@@ -85,3 +152,12 @@ release build, 16-core desktop CPU).
   fps) targets and remains open work.
 - **Hardware.** Numbers are host-specific (16-core desktop CPU, release profile). Re-run the
   benchmark on your machine to compare against the target.
+
+## References
+
+- **Paper:** Giles, Diaz, Yuksel, *Augmented Vertex Block Descent*, ACM Transactions on
+  Graphics, 2025 (SIGGRAPH 2025). <https://doi.org/10.1145/3731195>
+- **C++ reference implementation:** [savant117/avbd-demo3d](https://github.com/savant117/avbd-demo3d)
+  — the Rust port mirrors this demo's parameters and behavior; see [`PLAN.md`](PLAN.md) for
+  the C++→Rust port map and [`GOAL.md`](GOAL.md) for the project goals.
+- **Engine:** [Bevy 0.20](https://bevyengine.org).
