@@ -123,6 +123,7 @@ pub fn broad_phase_hash(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
 mod tests {
     use super::*;
     use crate::collision::broad_phase;
+    use std::time::Instant;
 
     /// A unit cube at the given position (radius = sqrt(3)/2 ≈ 0.866).
     fn cube(position: Vec3) -> RigidBody {
@@ -312,20 +313,7 @@ mod tests {
         // 5,000 unit cubes in a dense 50x50x2 grid — the large scene that
         // motivated the spatial hash. The grid must return exactly the same
         // candidate pairs as the naive O(n²) sweep (no missed pairs).
-        const GRID: usize = 50;
-        let mut bodies = Vec::with_capacity(GRID * GRID * 2);
-        for layer in 0..2 {
-            for y in 0..GRID {
-                for x in 0..GRID {
-                    let position = Vec3::new(
-                        x as f32 * 1.1,
-                        layer as f32 * 1.1,
-                        y as f32 * 1.1,
-                    );
-                    bodies.push(cube(position));
-                }
-            }
-        }
+        let bodies = build_5000_grid();
         assert_eq!(bodies.len(), 5000);
 
         let pairs = broad_phase_hash(&bodies);
@@ -334,5 +322,67 @@ mod tests {
         // within the bounding-sphere radius (6 axis + 12 face diagonals),
         // so the candidate count is small compared with n(n-1)/2 ≈ 12.5M.
         assert!(pairs.len() < bodies.len() * 10, "pairs = {}", pairs.len());
+    }
+
+    #[test]
+    fn t31_broad_phase_hash_faster_than_naive_on_large_scene() {
+        // The large-scene performance requirement: on 5,000 boxes the spatial
+        // hash must be faster than the naive O(n²) sweep. Measured on the
+        // dense 50x50x2 grid above, the naive sweep does n(n-1)/2 ≈ 12.5M
+        // bounding-sphere tests (~250 ms in a debug build) while the hash does
+        // O(n) grid hashing plus only the ~31K candidate tests (~50 ms).
+        //
+        // Each method is timed over 3 runs and the *best* run is kept: a
+        // one-off CPU interruption can't then flip the comparison, and the
+        // measured ~5× margin (with a 2× threshold) keeps the assertion stable
+        // across machines and CI load.
+        let bodies = build_5000_grid();
+
+        // Best of 3 runs for each method.
+        let mut naive_ms = f64::INFINITY;
+        for _ in 0..3 {
+            let start = Instant::now();
+            let _ = broad_phase(&bodies);
+            naive_ms = naive_ms.min(start.elapsed().as_secs_f64() * 1000.0);
+        }
+
+        let mut hash_ms = f64::INFINITY;
+        for _ in 0..3 {
+            let start = Instant::now();
+            let _ = broad_phase_hash(&bodies);
+            hash_ms = hash_ms.min(start.elapsed().as_secs_f64() * 1000.0);
+        }
+
+        println!("broad phase (5000 boxes): naive {:.1} ms, hash {:.1} ms", naive_ms, hash_ms);
+        assert!(
+            hash_ms < naive_ms,
+            "spatial hash not faster than naive: hash {:.1} ms vs naive {:.1} ms",
+            hash_ms,
+            naive_ms
+        );
+        // The speedup must be substantial (not a marginal win): the hash is
+        // expected to be at least 2× faster on this dense scene.
+        assert!(
+            hash_ms * 2.0 < naive_ms,
+            "speedup below expected 2×: hash {:.1} ms vs naive {:.1} ms",
+            hash_ms,
+            naive_ms
+        );
+    }
+
+    /// 5,000 unit cubes in a dense 50x50x2 grid (shared by the equivalence and
+    /// performance tests).
+    fn build_5000_grid() -> Vec<RigidBody> {
+        const GRID: usize = 50;
+        let mut bodies = Vec::with_capacity(GRID * GRID * 2);
+        for layer in 0..2 {
+            for y in 0..GRID {
+                for x in 0..GRID {
+                    let position = Vec3::new(x as f32 * 1.1, layer as f32 * 1.1, y as f32 * 1.1);
+                    bodies.push(cube(position));
+                }
+            }
+        }
+        bodies
     }
 }

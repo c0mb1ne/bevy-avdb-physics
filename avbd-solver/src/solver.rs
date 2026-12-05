@@ -8,8 +8,9 @@
 //! the C++ reference:
 //!
 //! ```text
-//! 1. Collision detection (broad phase)    (naive O(n^2); creates a Manifold
-//!    for every overlapping bounding-sphere pair not already constrained)
+//! 1. Collision detection (broad phase)    (spatial hash grid; creates a
+//!    Manifold for every overlapping bounding-sphere pair not already
+//!    constrained)
 //! 2. Initialize + warmstart forces        (remove forces that report inactive)
 //! 3. Initialize + warmstart bodies        (inertial position, adaptive warmstart)
 //! 4. N-iteration sequential Gauss-Seidel primal loop (6x6 LDL^T solve per body)
@@ -30,8 +31,8 @@
 //! reference is the source of truth for the algorithm details.
 
 use crate::body::RigidBody;
+use crate::broad_phase::broad_phase_hash;
 use crate::coloring::color_bodies;
-use crate::collision::broad_phase;
 use crate::force::{Force, SolverParams};
 use crate::forces::manifold::Manifold;
 use crate::maths::{self, rotate, Mat3, Quat, Vec3};
@@ -136,7 +137,7 @@ impl Solver {
     /// body-index order).
     fn step_impl(&mut self, parallel_primal: bool) {
         self.steps += 1;
-        // 1. Broadphase collision detection (naive O(n^2), C++ `Solver::step`).
+        // 1. Broadphase collision detection (spatial hash grid, C++ `Solver::step`).
         //    The broad phase reports every pair of bodies whose bounding
         //    spheres (half the space diagonal of each box, C++ `Rigid::radius`)
         //    overlap; for each candidate pair that has no existing force
@@ -147,7 +148,7 @@ impl Solver {
         //    touching — its per-contact state (penalty, lambda, stick, C0)
         //    persists across frames via the feature-key merge in
         //    [`Manifold::initialize`].
-        for (a, b) in broad_phase(&self.bodies) {
+        for (a, b) in broad_phase_hash(&self.bodies) {
             if !self.forces.iter().any(|f| f.constrained_to(a, b)) {
                 self.forces.push(Box::new(Manifold::new(a, b)));
             }

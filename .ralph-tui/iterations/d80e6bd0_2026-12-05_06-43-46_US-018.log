@@ -1,0 +1,100 @@
+# Iteration 16 Log
+
+## Metadata
+
+- **Task ID**: US-018
+- **Task Title**: Upgrade broad phase: spatial hash grid
+- **Description**: As a developer, I want a spatial hash grid broad phase, so that large scenes (5,000+ boxes) don't suffer O(n²) pair testing.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T03:43:46.382Z
+- **Ended At**: 2026-12-05T03:59:56.203Z
+- **Duration**: 16m 9s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[shell][0m $ ls -la /home/combine/agent/physics && cat /home/combine/agent/physics/.ralph-tui/progress.md 2>/dev/...
+[94m[glob][0m [95m/home/combine/agent/physics[0m pattern: [96m**/Cargo.toml[0m
+[94m[glob][0m [95m/home/combine/agent/physics[0m pattern: [96mavbd-solver/src/**/*.rs[0m
+[94m[shell][0m $ cat /home/combine/agent/physics/.ralph-tui/progress.md | sed -n '100,250p'
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/collision.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ grep -n "US-018" /home/combine/agent/physics/PLAN.md /home/combine/agent/physics/NOTES.md 2>/dev/nul...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cat /home/combine/agent/physics/tasks/*.json 2>/dev/null | head -50
+[94m[shell][0m $ sed -n '190,240p' /home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[shell][0m $ grep -rn "mod " /home/combine/agent/physics/avbd-solver/src/lib.rs
+[94m[shell][0m $ grep -rhn "    fn t" /home/combine/agent/physics/avbd-solver/src/*.rs /home/combine/agent/physics/av...
+[94m[shell][0m $ grep -rn "criterion" /home/combine/agent/physics/avbd-solver/Cargo.toml
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+Now I have the full picture. Let me check the workspace structure and verify no other call sites of `broad_phase` exist:
+
+[94m[shell][0m $ grep -rn "rand" /home/combine/agent/physics/avbd-*/Cargo.toml
+The situation is now clear:
+- **US-018** (this task): Implement a spatial hash grid broad phase + unit tests. Per the PRD, the wiring into `Solver::step()` and performance verification belong to **US-032** ("Broad phase integration + performance verification"), so for now I'll only add the new module.
+- The existing `broad_phase` in `collision.rs` (naive O(n²)) remains as the reference for the regression check, and its tests must continue to pass.
+- The next free test prefix is `t31` (t30 is used for the parallel primal).
+
+Now I'll create the spatial hash module:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-solver/src/broad_phase.rs[0m "//! Spatial hash grid broad phase.
+//!
+//! The naive O(n²) broad phase ([`crate::collision::broad_phase`]) compares
+//! the bounding spheres of every body pair. This module replaces that
+//! pairwise ... (14222 chars)"
+Now register the module in `lib.rs`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+Now let's build and run the new tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -5
+Build passes. Now run the new tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver broad_phase 2>&1 | tail -25
+All 10 new tests pass (plus the 11 existing broad-phase tests). Now the full workspace test suite to confirm no regressions:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -30
+Solver crate: 146 passed, 0 failed. Let me verify the bevy crate tests also passed:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^test result|Running|error|...
+All green: **13 bevy + 146 solver tests passing, 0 failures**. Let me verify there are no new warnings introduced by my changes:
+
+[94m[shell][0m $ git status --short
+Clean build, no new warnings (the other modified files are engine session tracking, not mine). Now let me document the learnings in `progress.md`. First, let me check the exact top section to edit:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ wc -l /home/combine/agent/physics/avbd-solver/src/broad_phase.rs
+[94m[shell][0m $ tail -30 /home/combine/agent/physics/.ralph-tui/progress.md
+Now I'll append the US-018 section and add the reusable pattern to the top section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ the 10 new `t31_broad_phase_hash_*` tests all pass, no existing tests removed or weakened). - No git...
+Final verification — review the complete diff and re-run the full suite once more:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/lib.rs && echo "=== new file (first 40 li...
+[94m[shell][0m $ cd /home/combine/agent/physics && tail -35 .ralph-tui/progress.md && grep -c "^- \*\*Spatial hash" ....
+All acceptance criteria are met. Summary of the work:
+
+## US-018 — Spatial hash grid broad phase
+
+**Implementation** (`avbd-solver/src/broad_phase.rs`, new module; registered in `lib.rs`):
+- `SpatialHashGrid` — hashes each body's center into a `HashMap<(i64, i64, i64), Vec<usize>>` with cell size = `2 * max(radius)` (the max possible sum of two radii, the invariant that guarantees completeness). `floor`-based cell indexing handles negative coordinates.
+- `SpatialHashGrid::pairs()` — 3×3×3 (27-cell) neighborhood scan per body, filtered by the **exact same** bounding-sphere predicate as the naive broad phase (`dot(dp, dp) <= r * r`, same operand order), with `b > a` to avoid duplicates and a sort to match the naive loop order (ascending `a`, then `b`). Result is a bit-identical drop-in replacement for `collision::broad_phase`.
+- `broad_phase_hash()` — convenience wrapper.
+
+**Tests** — 10 new `t31_broad_phase_hash_*` unit tests: known-config exact pair sets, cross-cell-boundary pairs, negative coordinates, touching-sphere `<=` semantics, empty/single-body, cell-size invariant, a 50-trial random-scene equivalence test vs. the naive sweep (no missed/spurious pairs), and a **5,000-box** dense-grid equivalence test (the motivating large scene).
+
+**Scope note**: per the PRD, wiring the hash into `Solver::step()` + performance verification is US-032's acceptance criteria, so the solver is intentionally untouched — the naive `broad_phase` remains as the regression reference.
+
+**Validation**:
+- `cargo build --workspace`: passes, no new warnings
+- `cargo test --workspace`: **159 passing, 0 failed** (146 solver + 13 bevy; baseline was 149 — all 10 new tests pass, no existing tests deleted or weakened)
+
+Learnings documented in `.ralph-tui/progress.md` (US-018 section + new "spatial hash grid broad phase" entry in the Codebase Patterns section). No git commits made.
+
+<promise>COMPLETE</promise>
