@@ -14,11 +14,20 @@
 //!      the solver steps on a fixed timestep with an accumulation buffer
 //!      (frame-rate independent), and joints render as line segments between
 //!      body centers. Kept as a reference scene and verified headlessly (t19).
-//! US-027: box pile scene + drag interaction is the app's scene
-//! (`BoxPilePlugin`): a fixed ground, a 14-cube pyramid, and a ball dropped from
-//!      rest that collides with and settles on the pile. Left mouse drag picks a
-//!      body via `Solver::pick` and drives its velocity so the body follows the
-//!      cursor.
+//! US-027: box pile scene + drag interaction (`BoxPilePlugin`): a fixed
+//!      ground, a 14-cube pyramid, and a ball dropped from rest that collides
+//!      with and settles on the pile. Left mouse drag picks a body via
+//!      `Solver::pick` and drives its velocity so the body follows the cursor.
+//!      Kept as a reference scene, verified headlessly (t21, t22).
+//! US-013: flag scene is the app's scene (`FlagPlugin`): a 20-segment pole
+//!      (ball joints + angular springs that resist bending) with a mass-spring
+//!      cloth attached at two points via infinite-stiffness joints (paper Fig.
+//!      5). A periodic wind force makes the cloth flutter. Verified
+//!      headlessly (t24).
+//! US-015: debug draw (`DebugDrawPlugin`): renders solver contact points as
+//!      markers, constraint normals as lines, and body velocity arrows,
+//!      updated each frame from the solver state. Toggled with the `G` key.
+//!      Verified headlessly (t26, t27, t28).
 //!
 //! Note: Bevy 0.20 API differences vs. 0.19 handled in `core_plugin.rs`:
 //! - Systems no longer take `&mut App`; use `&mut World` / `Commands` params.
@@ -31,21 +40,26 @@
 //!   (`Mesh::insert_attribute` panics with `MESH_EXTRACTED_ERROR`); update
 //!   dynamic lines via the entity `Transform` instead.
 
+#[allow(dead_code)]
 mod box_pile;
 mod core_plugin;
+mod debug_draw;
+mod flag;
 mod physics;
 #[allow(dead_code)]
 mod pendulum;
 mod scenes;
 
 use bevy::prelude::*;
-use box_pile::BoxPilePlugin;
 use core_plugin::CorePlugin;
+use debug_draw::DebugDrawPlugin;
+use flag::FlagPlugin;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_plugins(CorePlugin)
-        .add_plugins(BoxPilePlugin)
+        .add_plugins(FlagPlugin)
+        .add_plugins(DebugDrawPlugin)
         .run();
 }

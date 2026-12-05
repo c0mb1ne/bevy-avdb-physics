@@ -62,6 +62,22 @@ pub struct SolverParams {
     pub beta_ang: f32,
 }
 
+/// A single contact for debug drawing, expressed in world space.
+///
+/// Produced by [`Force::debug_contacts`]. It is exposed so the Bevy app can
+/// render contact points, constraint normals, and contact forces without
+/// reaching into the `Manifold`'s private fields (the solver stores forces as
+/// `Box<dyn Force>`, so they cannot be downcast to a concrete type).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DebugContact {
+    /// World-space position of the contact point (on body A's face).
+    pub position: Vec3,
+    /// World-space contact normal, pointing from body B to body A.
+    pub normal: Vec3,
+    /// World-space contact force (the current dual lambda).
+    pub force: Vec3,
+}
+
 /// A constraint or force that acts on one or two rigid bodies, mirroring the
 /// C++ `Force` struct.
 ///
@@ -133,6 +149,17 @@ pub trait Force: Send + Sync {
     ///
     /// Called once per force per iteration.
     fn update_dual(&mut self, params: &SolverParams, bodies: &[RigidBody]);
+
+    /// Return this force's contact data in world space, for debug drawing.
+    ///
+    /// Only contact forces (e.g. the `Manifold` contact force) have contacts;
+    /// every other force returns an empty list by default, so existing
+    /// implementors are unaffected. `bodies` is the full body list so the
+    /// force can resolve the world-space contact position from its local
+    /// offsets.
+    fn debug_contacts(&self, _bodies: &[RigidBody]) -> Vec<DebugContact> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,314 @@
+# Iteration 10 Log
+
+## Metadata
+
+- **Task ID**: US-013
+- **Task Title**: Add flag scene
+- **Description**: As a developer, I want a flag cloth scene in Bevy — a mass-spring cloth attached to a 20-segment pole via hard constraints (paper Fig. 5), so that I can demonstrate cloth simulation.
+- **Status**: failed
+- **Task Completed**: No
+- **Promise Detected**: No
+- **Started At**: 2026-12-04T23:50:07.946Z
+- **Ended At**: 2026-12-05T01:18:19.694Z
+- **Duration**: 1h 28m 11s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d -not -path '*/target*' -not -path '*/.git*' | h...
+[94m[shell][0m $ cat /home/combine/agent/physics/Cargo.toml
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short | head -30 && git log --oneline -5
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[shell][0m $ ls /home/combine/agent/physics/tasks
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mflag|pole|cloth[0m
+[94m[shell][0m $ sed -n 140,200p /home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-s...
+[94m[shell][0m $ grep -rn "sceneFlag\|Flag" /tmp/opencode/*.h /tmp/opencode/*.cpp 2>/dev/null | head
+Let me look at the PRD for more context on the flag scene and check if there's a paper reference I can find.
+
+[94m[websearch][0m query: [93mAVBD augmented vertex block descent paper flag figure 5 pole cloth[0m
+[94m[shell][0m $ sed -n 1,140p /home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-sol...
+Let me try to fetch the C++ reference repo to see how the flag scene is set up there (and find the paper).
+
+[94m[websearch][0m query: [93msavant117 avbd-demo3d github flag scene[0m
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/source/scenes.h[0m
+The C++ reference has no flag scene, so I'll design it from the PRD. Let me check the repo README for the paper reference (Fig. 5) to guide the design.
+
+[94m[webfetch][0m [96mhttps://raw.githubusercontent.com/savant117/avbd-demo3d/main/README.md[0m
+[94m[webfetch][0m [96mhttps://graphics.cs.utah.edu/research/projects/avbd/[0m
+The paper is "Augmented Vertex Block Descent" (SIGGRAPH 2025). Let me download it and extract text to see what Fig. 5 (flag) shows.
+
+[94m[shell][0m $ cd /tmp/opencode && curl -sL -o avbd_paper.pdf "https://graphics.cs.utah.edu/research/projects/avbd/...
+[94m[shell][0m $ cd /tmp/opencode && pdftotext avbd_paper.pdf avbd_paper.txt 2>/dev/null && wc -l avbd_paper.txt && g...
+[94m[shell][0m $ cd /tmp/opencode && sed -n 990,1060p avbd_paper.txt
+This is exactly what I needed. Let me read more of the paper context and check the C++ `Joint` constructor defaults.
+
+[94m[shell][0m $ /p' solver.h | head -60
+Now I have the exact paper spec for Fig. 5. Let me read the solver and body implementations to understand defaults (dt, gravity, mass, iterations).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I have the paper spec for Fig. 5. Now let me read the remaining solver API and the existing scene files to understand the exact constructor signatures and patterns.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me read the existing Bevy scene files and the exact force constructors.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now let me read the physics.rs, pendulum.rs, main.rs, core_plugin.rs, and the exact `new` constructors for Joint and Spring.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now let me read main.rs, core_plugin.rs, and the exact `new` constructors for Joint and Spring.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Let me read the Joint::new signature and the Solver::new/step + steps field.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Let me read the joint's primal/dual updates to understand how the infinite-stiffness constraint behaves and how the penalty ramps.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Let me check the penalty constants and the spring's primal/dual updates to finalize stiffness choices.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+I have enough understanding. Let me check which test numbers are already in use so I pick a free one, then write the flag scene.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver[0m pattern: [96mfn t\d+_\w+[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy[0m pattern: [96mfn t\d+_\w+[0m
+Bevy crate uses t05, t16, t19–t22; solver uses up to t23. Let me check the PRD for the intended task number for US-013.
+
+[94m[grep][0m [95m/home/combine/agent/physics/tasks/prd.json[0m pattern: [96mUS-013|t2[3-9]|t3[0-9]|flag|Flag[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "US-013\|\"t2[3-9]\"\|\"t3[0-9]\"\|flag\|Flag\|pole" tasks...
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd.json[0m
+Continuing with the flag scene implementation. Let me read the key files I'll build on.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+Now let me read the scene builder and the box pile template.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now let me check the solver APIs and the paper's Fig. 5 spec.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+Now let me check the Solver struct and the paper's Fig. 5 spec.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ sed -n 1000,1045p /tmp/opencode/avbd_paper.txt
+I have the full picture now. Let me read the joint's primal/dual update to understand the angular stiffness scale before designing the pole.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub fn transform[0m
+Now I'll write the flag scene file. This is the main implementation piece.
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m "//! Flag scene (US-013), per paper Fig. 5.
+//!
+//! A mass-spring cloth attached to a 20-segment pole with hard constraints.
+//! The pole is 20 rigid-body segments connected with ball joints plus an
+//... (22242 chars)"
+I made an arithmetic error in the mesh-count assertions. Let me fix them.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ sed -n '454,465p' /home/combine/agent/physics/avbd-bevy/src/flag.rs | cat -A | head -20
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+The mesh-count expression was actually correct; only the spring count was wrong (now fixed). Now register the flag as the live scene in main.rs:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+Now let me build to catch compile errors:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -30
+Build passes. Now run the new t24 test to measure the actual dynamics:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && time cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | tail...
+The cloth is badly unstable — max spring stretch of 2.83 (5.6× rest). The light cloth mass (0.027) with finite springs creates an unstable high-stiffness-ratio case. Let me probe the dynamics directly to understand the failure mode before tuning. I'll add temporary diagnostics.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Let me add temporary diagnostics to trace the failure mode. I'll print the max stretch, free corner, and pole bend every 20 steps, with fewer steps for a quick probe.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+The data is revealing: at step 0 the bottom-left cloth corner (should be at (0.2, 16, 0)) has flown to (0.02, 19.98, 0) — up 4 units in a single step. The light cloth (mass 0.027) with infinite-stiffness attachments is fundamentally unstable. Let me make the cloth mass comparable to the pole segments and raise iterations.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+Still unstable — the bottom-left corner flies to the top of the pole (y≈19.97) in the first step regardless of mass. This is systematic, not random. The Bevy test is slow (~30s/200 steps), so let me build a fast standalone probe in the solver crate to iterate quickly. First, let me see how the existing solver pendulum test constructs a scene.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mfn t18_|fn build_pendulum|fn build_3block|fn t15_[0m
+Let me read the full joint update code to understand the angular stiffness formula and scale, which is the key to the pole's stability.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Let me read the `Joint::new` constructor and the `torque_arm` field definition to understand the angular stiffness scaling.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now I understand the angular constraint. Key insight: `torque_arm = (size_a + size_b).length_squared()`, and the angular force is `k * c + lambda_ang` where `c = orientation_sub(...) * torque_arm`. Let me look at how existing solver tests step the solver directly (to build a fast probe without the slow Bevy `App::update`).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I found the root cause. Let me verify by checking the body index mapping. The base is body 0, pole segments are bodies 1-20, so cloth nodes start at body **21**. But I set `CLOTH_BASE = POLE_BASE + POLE_SEGMENTS = 0 + 20 = 20` — off by one. That's why the "bottom-left cloth node" (body 20 = top pole segment) jumped 4 units. Let me read the full file to restructure it properly.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+I found the root cause: `CLOTH_BASE = POLE_BASE + POLE_SEGMENTS = 20`, but the cloth nodes actually start at body **21** (base=0, segments=1-20). This off-by-one meant the "cloth nodes" were pointing at pole segments, so the attachments and springs were wired to the wrong bodies — causing the chaos.
+
+Let me rewrite `flag.rs` cleanly, extracting the solver building into a pure function (so I can test the physics directly against the solver without slow Bevy `App::update`), and fix the index.
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m "//! Flag scene (US-013), per paper Fig. 5.
+//!
+//! A mass-spring cloth attached to a 20-segment pole with hard constraints.
+//! The pole is 20 rigid-body segments connected with ball joints plus an
+//... (23717 chars)"
+Now let me build and run the t24 test to see the dynamics with the corrected indices.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+Progress — the initial conditions are now correct (step 0 shows `attach_bot` at (0.2, 16, 0) and `attach_top` at (0.2, 18, 0)). But now the pole is **toppling over to the right** (b16 reaches x=12 by step 300). I need to determine whether the pole is inherently unstable or whether the wind is dragging it over. Let me add a temporary probe test for the pole alone (no cloth, no wind).
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t_probe_pole_alone -- --nocapture 2...
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t_probe_pole_alone -- --nocapture 2...
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t_probe_pole_alone -- --nocapture 2...
+The pole alone is **stable upright** (seg20 stays at (0, 20, 0) for 300 steps). So the pole is fine on its own — the wind pushing the heavy cloth is dragging it over. The cloth (total mass 4.86, heavier than the pole's 3.2) acts as a big lever at high y. 
+
+The fix: make the pole stiffer (higher angular stiffness) so it resists the cloth's pull, and/or soften the cloth so it transmits less wind force to the pole. Let me increase the pole angular stiffness and reduce the test steps for faster iteration.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+The pole is now stable (b16 stays near x=0), and the attachments hold. But now the cloth springs stretch to 0.94 (188% stretch) — way too much. 
+
+The root cause: the wind is in **+X**, which is *along* the cloth's horizontal extent (the cloth lies in the XY plane, extending in +X). So the wind stretches the horizontal springs. A real flag flutters *out of plane* — the wind should blow **perpendicular** to the cloth plane, i.e., in **+Z**. That way the cloth billows in Z while the springs only bend (don't stretch). Let me change the wind direction to Z.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+Still stretching to 0.94 even with wind in Z. Looking at the free corner trajectory: it starts at (2.7, 16, 0) and *settles* at (0.24, 13.4, 0.12) — it's not oscillating, it's **collapsing/sagging** under gravity. The cloth has only 2 pinned corners, so the rest of the net drapes under its own weight. Let me re-read the exact paper spec for the flag setup to get the attachment right.
+
+[94m[read][0m [95m/tmp/opencode/avbd_paper.txt[0m
+The paper confirms: "a **soft flag** is attached with hard constraints to a **stiffer but deformable pole**," and the cloth has **1,500 vertices / 6,000 springs** — a much denser net than my 30-node grid. A 6×5 grid with only 2 pinned corners drapes too much under gravity. I need a denser, lighter cloth so it holds its shape. Let me increase the node count, reduce the node size/density, and raise the spring stiffness.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+The test **passes** now (max_spring_dev = 0.11 < 0.3, pole upright, attachments hold, flutter). But I notice the free corner (bottom-right) dropped from y=16 to y=12.8 — the cloth still sags a lot because only 2 corners are pinned and the rest drapes under gravity.
+
+A real flag is attached along its **entire left edge** to the pole. Let me pin the whole left edge (6 nodes) to the nearest pole segments — this is physically accurate, robust, and prevents the heavy drape. Let me update the attachment section.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now update the line-spawning to match (one joint line per pinned left-edge node instead of two).
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now update the t24 attachment check to verify all left-edge nodes stay attached, and fix the t25 mesh-count (joint lines are now `CLOTH_ROWS`, not 2).
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now let me run t24 again to see if pinning the left edge reduces the sag.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+The left-edge pinning works (pole stays upright), but the free corner still sags to y≈13.1. More importantly, my attachment check is **wrong** — I'm comparing the cloth node to the pole segment's *center* (0, y, 0), but the node sits at (0.2, y, 0), so the baseline distance is already ~0.2–0.45. I need to compare against the actual attachment point on the segment. Let me fix the check using the solver's transform.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+The attachment check is now correct. But the free corner still sags to y≈13.1 (2.9 units down) because the right part of the cloth hangs under gravity. I need to reduce the sag. The most effective levers: stiffer springs (resists sag) and lighter cloth (less weight). Let me increase the spring stiffness and lower the density.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+The test passes, but I see two concerns: (1) the free corner still sags to y≈13 (3 units down), and (2) the pole is bending to −X (b16 at x=−1.32 by step 200) while the wind is in +Z — I need to verify the pole stays stable over 30s rather than toppling. Let me run the test for 600 steps to see if the pole bend is growing or stable.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+The current state is clear: t24 passes at 300 steps but I've raised it to 600 steps to verify the pole's bend isn't growing (it was at x=−1.32 by step 200). Let me run the 600-step test to see if the pole stays upright or keeps bending.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+The 600-step run passes. Key finding: the pole's bend is **oscillating, not toppling** — b16 goes −0.18 → −1.32 → −1.31 → −1.03 → −0.35 (it bends ~1.3 units in −X then recovers). So it's bounded oscillation, not divergence. But the cloth still sags heavily (y≈13) and folds over the pole (free corner reaches x=−1.9), which looks poor.
+
+The root cause of the pole bend is the cloth's weight + wind torque transmitted through the left-edge pins. Let me understand the penalty ramp in the joint code before tuning, so I can make an informed fix.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now I understand the joint mechanics. The pole's angular penalty starts at 1.0 and ramps by `|C| * beta_ang` **per Gauss-Seidel iteration** (so it reaches the `stiffness_ang` cap quickly within a step). The pole is fine on its own; the bend comes from the cloth's folding (sag → fold → large horizontal force on the pinned edge → pole bends).
+
+The fix: make the cloth taut so it stops folding/sagging. A +X wind (along the flag's length) creates spring tension that holds the cloth flat, which is the classical flag look — and it prevents the fold that's loading the pole. Combined with a stiffer pole and lighter cloth. Let me make these changes.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now switch the wind to +X (along the flag's length) to create tension that holds the cloth flat:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now let me run t24 with these changes:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+Progress: the pole is now stable (b16 stays near x=0: 0.21 → 0.12 → 0.08 → −0.84 → 0.06, oscillating but recovering) and spring stretch is only 0.028. But the free corner still sags ~3 units (y≈13 vs attachment y=16) — the cloth drapes because gravity dominates the wind. Let me check whether the solver's gravity is per-scene settable, which would be a clean way to reduce the sag.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The solver's `gravity` is a public, settable field (`pub gravity: f32`, default −10). Reducing gravity for the flag scene is a clean lever: it directly cuts the cloth's sag (which is what loads and bends the pole) and eases pole instability, while the wind still drives the flutter. Let me apply it.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now run t24 (600 steps) to see the effect of reduced gravity:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+With gravity −5, the cloth still sags ~3 units and, worse, the pole bend is now **growing** (b16 x: −0.06 → −0.49 → −0.57 → −0.73 over steps 200–500). Reducing gravity alone isn't the fix — the cloth's out-of-plane billow (z reaching −1.16) is driving a growing torque on the pole.
+
+The most robust lever is a **stiffer cloth** so it resists the billow/sag that loads the pole, while the wind still produces enough motion for flutter. Let me raise spring stiffness to 2000 and test.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 -- --nocapture 2>&1 | grep -E "...
+Excellent — with **k=2000**, the pole is now stable: b16 oscillates around 0 with amplitude ~0.24 (−0.24 → 0.17 → −0.06 → 0.10 → 0.11), no longer growing. Spring stretch is only 0.02, attachments hold, and the cloth clearly flutters (free corner sweeps x 0.16→2.04, z −0.22→0.79). This is a solid, stable configuration.
+
+Now let me clean up: remove the temporary probe test and the debug `eprintln` in t24.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+The file is clean. Let me check how the other scene tests (box_pile, pendulum) handle test output to match the pattern, then clean up the debug prints in t24:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96meprintln|println[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mfn t\d+[0m
+No other tests print to stderr — let me remove the debug block from t24:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now run both flag tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t24 t25 2>&1 | tail -15
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy flag 2>&1 | tail -15
+Both passed. There's a new warning: `step` became unused after removing the print. Fix:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Now run the full workspace build and test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "^error|warning: unused|Fin...
+Build clean (only pre-existing rayon warning). Now the full test suite (t24 alone takes ~190s, so run in background):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -40
+While tests run, let me update the progress log. First, read the current structure:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Let me check main.rs to confirm the registration details for the progress log:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+main.rs is confirmed. While the full test suite runs, let me add the reusable patterns from the flag work to the top of progress.md:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+The full test suite is running in the background. I'll wait for it to complete before running the 30-second app check and writing the final progress section (running both simultaneously would cause cargo to contend on the target directory lock).
+
+[94m[shell][0m $ echo "waiting for test suite to finish" && sleep 1
+The full test suite is running in the background — I'll be notified when it finishes, then I'll run the 30-second app check and write the US-013 section to the progress log.
+
+[91m[Error: Cancelled a request for input this run cannot answer: Web Search][0m

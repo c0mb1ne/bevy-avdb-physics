@@ -1,0 +1,728 @@
+# Iteration 9 Log
+
+## Metadata
+
+- **Task ID**: US-027
+- **Task Title**: Box pile scene + drag interaction
+- **Description**: As a developer, I want a box pile scene in Bevy with a dropped ball and drag interaction via `Solver::pick`, so that I can visually verify collisions and enable user interaction.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-04T22:13:00.360Z
+- **Ended At**: 2026-12-04T23:50:06.425Z
+- **Duration**: 1h 37m 6s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+I'll start by studying the project structure and the progress file to understand the context.
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type d | head -50 && echo "---" && ls /home/combine/ag...
+Now let me explore the avbd-bevy crate structure and the solver's public API.
+
+[94m[shell][0m $ find /home/combine/agent/physics/avbd-bevy /home/combine/agent/physics/avbd-solver -type f -name "*....
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mpub fn pick|pub struct RigidBody|pub fn new|pub position|pub velocity|pub orientation|pub mass|pub friction|pub size|pub radius[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+Let me look at the PRD/plan and check the C++ reference for a box pile scene.
+
+[94m[shell][0m $ ls /home/combine/agent/physics/tasks/ && echo "---" && grep -rn "US-027\|box pile\|boxpile\|box_pile...
+[94m[shell][0m $ find /tmp/opencode -name "scenes.h" -o -name "scenes.cpp" 2>/dev/null | head
+[94m[shell][0m $ grep -n "US-027\|US-012\|US-028\|US-026\|US-025" /home/combine/agent/physics/tasks/prd-avbd-augmente...
+[94m[read][0m [95m/home/combine/agent/physics/tasks/prd-avbd-augmented-vertex-block-descent-rustbevy-solver-remaining-phases.md[0m
+Let me check the beads to confirm the US-027 story details.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && bd list 2>/dev/null | head -60 || echo "bd not available"
+[94m[shell][0m $ cd /home/combine/agent/physics && bd list --children physics-ul1 2>/dev/null | head -80 || bd show p...
+[94m[shell][0m $ grep -c "" .beads/issues.jsonl 2>/dev/null
+[94m[shell][0m $ grep -rn "Pyramid\|pyramid" /tmp/opencode/*.h /tmp/opencode/*.cpp 2>/dev/null | head
+Let me read the rest of solver.rs to understand how velocity is used in the step.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me check the prd.json to see the story numbering used by ralph-tui.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && python3 -c " import json with open('tasks/prd.json') as f:     d =...
+Let me verify the Bevy 0.20 APIs I plan to use (Mouse, Camera3d, Window, InputPlugin in MinimalPlugins).
+
+[94m[shell][0m $ find / -path "*bevy_input-0.20*" -name "*.rs" 2>/dev/null | head
+[94m[shell][0m $ grep -rln "pub struct MinimalPlugins" $REG/bevy_app-0.20.1/src/ 2>/dev/null
+[94m[shell][0m $ grep -rn "struct MinimalPlugins" $REG/bevy_app-0.20.1/src/ -r
+[94m[shell][0m $ grep -rn "fn position\|fn is_pressed\|fn is_hovered" $REG/bevy_input-0.20.1/src/mouse.rs | head
+[94m[shell][0m $ grep -rn "pub use.*Mouse\|pub struct Mouse" $REG/bevy_input-0.20.1/src/lib.rs | head
+[94m[shell][0m $ grep -rn "Mouse" $REG/bevy_input-0.20.1/src/lib.rs | head -30
+Bevy 0.20 reworked the input system. Let me study the new API in detail.
+
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_input-0.20.1/src/mouse.rs[0m
+[94m[shell][0m $ sed -n '30,140p' $REG/bevy_input-0.20.1/src/lib.rs
+[94m[shell][0m $ sed -n '1,120p' $REG/bevy_input-0.20.1/src/button_input.rs
+[94m[shell][0m $ grep -rn "Mouse\b" $REG/bevy_ui-0.20.1/src/*.rs 2>/dev/null | grep -iv "mouser\|mouse_button" | head...
+[94m[shell][0m $ grep -rn "fn hover\|mouse" $REG/bevy_ui-0.20.1/src/interaction.rs 2>/dev/null | head -20
+[94m[shell][0m $ grep -rni "mouse" $REG/bevy_ui-0.20.1/src/interaction.rs | head
+[94m[shell][0m $ ls $REG/bevy_window-0.20.1/src/ 2>/dev/null
+Let me check what `MinimalPlugins` is in bevy 0.20.1 and how the existing headless tests work.
+
+[94m[shell][0m $ grep -rn "struct NoopPluginGroup\|pub type MinimalPlugins" $REG/bevy_app-0.20.1/src/*.rs
+[94m[shell][0m $ grep -rn "MinimalPlugins" $REG/bevy-0.20.1/src/ | head
+[94m[shell][0m $ grep -rln "mod prelude\|pub mod prelude" $REG/bevy-0.20.1/src/
+[94m[shell][0m $ sed -n '580,640p' $REG/bevy_app-0.20.1/src/plugin_group.rs
+[94m[shell][0m $ head -100 $REG/bevy-0.20.1/src/lib.rs
+[94m[shell][0m $ grep -rn "pub use\|pub mod" $REG/bevy_internal-0.20.1/src/prelude.rs 2>/dev/null | head -40
+[94m[shell][0m $ sed -n '100,240p' $REG/bevy_internal-0.20.1/src/default_plugins.rs
+Let me check how bevy_window emits MouseMotion events (whether absolute position is available anywhere).
+
+[94m[shell][0m $ sed -n '160,200p' $REG/bevy_window-0.20.1/src/event.rs
+[94m[shell][0m $ grep -rn "add_message\|CursorMoved" $REG/bevy_window-0.20.1/src/lib.rs | head
+[94m[shell][0m $ grep -rn "emit\|send" $REG/bevy_window-0.20.1/src/system.rs | head -20
+[94m[shell][0m $ sed -n '100,140p' $REG/bevy_window-0.20.1/src/lib.rs
+[94m[shell][0m $ ls $REG/ | grep bevy_ecs
+[94m[shell][0m $ grep -rn "send_message\|fn emit" $REG/bevy_ecs-0.20.1/src/world/*.rs 2>/dev/null | head
+[94m[shell][0m $ grep -rn "pub fn send" $REG/bevy_ecs-0.20.1/src/message.rs 2>/dev/null | head
+[94m[shell][0m $ grep -rn "pub fn send_message" $REG/bevy_ecs-0.20.1/src/ 2>/dev/null | head
+[94m[shell][0m $ grep -rn "pub fn send_message\|pub fn emit" $REG/bevy_ecs-0.20.1/src/message/*.rs $REG/bevy_ecs-0.20...
+[94m[shell][0m $ grep -n "pub fn\|pub struct" $REG/bevy_ecs-0.20.1/src/message/message_writer.rs | head
+[94m[shell][0m $ grep -n "fn send_message\|message" $REG/bevy_app-0.20.1/src/app.rs | head
+[94m[shell][0m $ grep -n "pub struct Window\|pub struct WindowSize\|impl Default for Window\|pub width\|pub height\|p...
+[94m[shell][0m $ grep -n "pub struct WindowSize" -A 12 $REG/bevy_window-0.20.1/src/window.rs | head -20
+[94m[shell][0m $ grep -n "pub size" $REG/bevy_window-0.20.1/src/window.rs | head
+[94m[shell][0m $ sed -n '930,1000p' $REG/bevy_window-0.20.1/src/window.rs
+[94m[shell][0m $ grep -n "impl Default for CursorOptions" $REG/bevy_window-0.20.1/src/cursor.rs
+[94m[shell][0m $ grep -rn "impl Default for CursorOptions" $REG/bevy_window-0.20.1/src/
+[94m[shell][0m $ grep -rln "CursorMoved" $REG/bevy_*.1/src/ 2>/dev/null | grep -v bevy_window | head
+[94m[shell][0m $ grep -n "CursorMoved" -B3 -A15 $REG/bevy_winit-0.20.1/src/state.rs | head -40
+Let me verify `add_message` is idempotent (safe to call when WindowPlugin already registered it) and check the `Camera3d.fov` field.
+
+[94m[shell][0m $ grep -rn "pub struct Camera3d" -A 30 $REG/bevy_camera-0.20.1/src/camera3d.rs 2>/dev/null | grep "fov...
+[94m[shell][0m $ grep -n "fov" $REG/bevy_camera-0.20.1/src/camera3d.rs | head
+[94m[shell][0m $ ls /home/combine/agent/physics/
+[94m[shell][0m $ head -50 /home/combine/agent/physics/logs/t09-app-stderr.log
+[94m[shell][0m $ find $REG -maxdepth 1 -name "bevy_camera*"
+Display is available (`DISPLAY=:0`, real GPU). Now let me find the camera API.
+
+[94m[shell][0m $ grep -rn "ray_from_ndc_position" $REG/bevy_camera-0.20.1/src/ | head
+[94m[shell][0m $ grep -rn "fn ray_from\|fn pick\|ray_from_ndc" $REG/bevy_camera-0.20.1/src/*.rs $REG/bevy_picking-0.2...
+[94m[shell][0m $ grep -rn "ray\|pick" $REG/bevy_picking-0.20.1/src/input.rs | head -30
+[94m[shell][0m $ grep -rn "ray\|projection" $REG/bevy_picking-0.20.1/src/events.rs | head -30
+[94m[shell][0m $ grep -rn "unproject\|ray_from\|ViewTransform" $REG/bevy_picking-0.20.1/src/ $REG/bevy_camera-0.20.1/...
+[94m[shell][0m $ grep -rn "ray\|project\|pick" $REG/bevy_picking-0.20.1/src/mesh_picking/*.rs | head -30
+[94m[shell][0m $ grep -rn "pub fn unproject\|pub fn ray_from" $REG/bevy_*.1/src/ 2>/dev/null | head
+[94m[shell][0m $ grep -n "pub struct Camera3d" -A 60 $REG/bevy_camera-0.20.1/src/components.rs | head -80
+[94m[shell][0m $ grep -n "pub struct Projection\|pub struct Perspective\|pub struct Orthographic\|pub struct ViewTran...
+[94m[shell][0m $ grep -rn "struct ViewTransform" -A 30 $REG/bevy_camera-0.20.1/src/camera.rs 2>/dev/null | head -40
+[94m[shell][0m $ grep -rn "pub enum Projection" -A 15 $REG/bevy_camera-0.20.1/src/projection.rs | head -25
+[94m[shell][0m $ grep -rn "pub struct Camera\b" -A 30 $REG/bevy_camera-0.20.1/src/camera.rs | head -40
+[94m[shell][0m $ sed -n '1,120p' $REG/bevy_picking-0.20.1/src/pointer.rs
+Bevy 0.20 removed `Camera3d::ray_from_ndc_position` and slimmed down `Camera3d`. Let me read the repo's existing camera/scene code to see the patterns used here.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+Now let me read the remaining source files.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && sed -n '1,120p' avbd-solver/src/solver.rs
+[94m[shell][0m $ sed -n '1,120p' avbd-solver/src/body.rs
+Let me look at the input message structs and `ButtonInput` resource in Bevy 0.20.
+
+[94m[shell][0m $ sed -n '24,130p' $REG/bevy_input-0.20.1/src/mouse.rs
+[94m[shell][0m $ sed -n '1,130p' $REG/bevy_input-0.20.1/src/button_input.rs
+[94m[shell][0m $ grep -n "add_message\|fn add" -A 10 $REG/bevy_ecs-0.20.1/src/message/message_registry.rs | head -40
+[94m[shell][0m $ grep -n "impl Plugin for InputPlugin" -A 40 $REG/bevy_input-0.20.1/src/lib.rs
+[94m[shell][0m $ sed -n '1,120p' $REG/bevy_ecs-0.20.1/src/message/message_reader.rs
+[94m[shell][0m $ sed -n '1,80p' $REG/bevy_ecs-0.20.1/src/message/message_registry.rs
+[94m[shell][0m $ grep -n "pub fn add_message" -B5 -A25 $REG/bevy_ecs-0.20.1/src/world/mod.rs | head -60
+[94m[shell][0m $ grep -rn "fn add_message" -A 20 $REG/bevy_ecs-0.20.1/src/world/mod.rs 2>/dev/null | head -30
+[94m[shell][0m $ grep -rn "add_message" $REG/bevy_ecs-0.20.1/src/world/mod.rs | head
+[94m[shell][0m $ grep -rn "add_message" $REG/bevy_ecs-0.20.1/src/world/command_queue.rs | head
+[94m[shell][0m $ grep -rn "impl World" $REG/bevy_ecs-0.20.1/src/world/mod.rs | head -3
+[94m[shell][0m $ sed -n '3546,3600p' $REG/bevy_ecs-0.20.1/src/world/mod.rs
+[94m[shell][0m $ grep -rn "impl.*World" $REG/bevy_ecs-0.20.1/src/world/mod.rs | sed -n '1,10p'
+`add_message` is idempotent — good. Now let me check how Bevy 0.20 builds the projection matrix (to match conventions exactly).
+
+[94m[shell][0m $ grep -rn "fn perspective" $REG/bevy_camera-0.20.1/src/projection.rs | head
+[94m[shell][0m $ grep -n "fn perspective_projection\|fn orthographic_projection\|fn update\|projection_matrix" $REG/b...
+[94m[shell][0m $ grep -rn "fn update_projection\|Mat4::" $REG/bevy_render-0.20.1/src/view/mod.rs | head -20
+[94m[shell][0m $ grep -rln "PerspectiveProjection" $REG/bevy_camera-0.20.1/src/ $REG/bevy_internal-0.20.1/src/ 2>/dev...
+[94m[shell][0m $ grep -rn "fn projection_matrix\|perspective_rh\|inverse_z\|inverse_z" $REG/bevy_camera-0.20.1/src/ca...
+[94m[shell][0m $ grep -rn "tan(0.5\|tan(fov\|0.5 \* fov\|fov / 2" $REG/bevy_camera-0.20.1/src/ $REG/bevy_render-0.20....
+[94m[shell][0m $ sed -n '330,470p' $REG/bevy_camera-0.20.1/src/projection.rs
+[94m[shell][0m $ grep -rn "pub fn perspective_infinite_reverse" -A 30 $REG/proj-*/src/lib.rs 2>/dev/null | head -40
+[94m[shell][0m $ grep -rn "proj" $REG/bevy_camera-0.20.1/Cargo.toml
+[94m[shell][0m $ grep -rn "pub fn perspective_infinite_reverse" -A 25 $REG/bevy_math-0.20.1/src/ 2>/dev/null | head -...
+[94m[shell][0m $ grep -rn "pub mod proj" $REG/bevy_math-0.20.1/src/lib.rs
+[94m[shell][0m $ grep -rn "perspective_infinite_reverse" $REG/glam-0.33.*/src/camera/rh/proj.rs 2>/dev/null | head -3
+[94m[shell][0m $ grep -rn "pub use glam\|pub mod glam" $REG/bevy-0.20.1/src/lib.rs $REG/bevy_math-0.20.1/src/lib.rs 2...
+[94m[shell][0m $ cd /home/combine/agent/physics && cat avbd-bevy/Cargo.toml
+Now let me check the C++ reference for the Pyramid/Stack scene layout, and check `OrthographicProjection` fields.
+
+[94m[shell][0m $ grep -n "pub left\|pub right\|pub bottom\|pub top\|pub near\|pub far\|pub scale" $REG/bevy_camera-0....
+[94m[shell][0m $ find /home/combine/agent/physics -type d -name "*cpp*" -o -type d -name "*c++*" 2>/dev/null | head
+[94m[shell][0m $ grep -rn "scene" /tmp/opencode/solver.h | head
+Let me check what `bevy` re-exports (input, window) so I can import the message types.
+
+[94m[shell][0m $ grep -rn "ButtonState" $REG/bevy_input-0.20.1/src/lib.rs | head -5
+[94m[shell][0m $ grep -n "pub use\|pub mod" $REG/bevy-0.20.1/src/lib.rs | head -40
+[94m[shell][0m $ grep -n "pub use\|pub mod" $REG/bevy_internal-0.20.1/src/lib.rs | head -50
+[94m[shell][0m $ grep -n "pub use\|pub mod" $REG/bevy_window-0.20.1/src/lib.rs | head -20
+Let me verify the exact `perspective_rh` implementation in glam 0.33 to avoid sign errors.
+
+[94m[shell][0m $ grep -n "pub fn perspective_rh" -A 25 $REG/glam-0.33.12/src/mat4.rs | head -35
+[94m[shell][0m $ find $REG/glam-0.33.12/src -name "*.rs" | head
+[94m[shell][0m $ grep -rn "pub fn perspective_infinite_reverse" -A 30 $REG/glam-0.33.12/src/camera/camera_impl.rs | h...
+[94m[shell][0m $ grep -rn "perspective_infinite_reverse" -A 30 $REG/glam-0.33.12/src/camera/camera_impl.rs | head -50
+[94m[shell][0m $ sed -n '1,120p' $REG/bevy_internal-0.20.1/src/prelude.rs
+I'll review the current source files to understand the exact patterns before writing the box pile module.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me check the `RigidBody` struct and the `CursorMoved` event struct:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ sed -n '38,60p' $REG/bevy_window-0.20.1/src/lib.rs
+I have all the API details I need. Let me verify the `PerspectiveProjection` fields and how the aspect ratio is tracked:
+
+[94m[shell][0m $ sed -n '195,330p' $REG/bevy_camera-0.20.1/src/projection.rs
+Let me check how Bevy's own picking crate computes the ray from a mouse position — that's the authoritative reference:
+
+[94m[shell][0m $ grep -rn "ray" $REG/bevy_picking-0.20.1/src/lib.rs | head -30
+[94m[shell][0m $ grep -rn "fn ray\|unproject\|perspective\|Mat4::" $REG/bevy_picking-0.20.1/src/backend/ray.rs 2>/dev...
+[94m[shell][0m $ grep -rln "ray" $REG/bevy_picking-0.20.1/src/
+[94m[shell][0m $ grep -rn "origin\|direction\|view_matrix\|clip\|inverse()" $REG/bevy_picking-0.20.1/src/backend.rs |...
+[94m[shell][0m $ wc -l $REG/bevy_picking-0.20.1/src/backend.rs
+Let me check how Bevy computes the frustum from the projection matrix — that will pin down the exact NDC convention:
+
+[94m[shell][0m $ grep -rn "pub struct Frustum" -A 40 $REG/bevy_shape-0.20.1/src/visibility.rs 2>/dev/null | head -50
+[94m[shell][0m $ grep -rn "fn update_frusta" -A 40 $REG/bevy_camera-0.20.1/src/ 2>/dev/null | head -60
+[94m[shell][0m $ grep -n "fn compute_frustum" -A 60 $REG/bevy_camera-0.20.1/src/projection.rs | head -80
+Let me check Bevy's own examples for the canonical ray-unprojection pattern:
+
+[94m[shell][0m $ find $REG/bevy-0.20.1 -name "*.rs" -path "*picking*" 2>/dev/null | head
+[94m[shell][0m $ grep -rn "ray\|Ray" $REG/bevy-0.20.1/examples/picking/dragdrop_picking.rs | head -30
+[94m[shell][0m $ grep -rn "ray\|Ray\|CursorMoved\|ndc\|unproject\|position" $REG/bevy_picking-0.20.1/src/input.rs | h...
+[94m[shell][0m $ grep -rn "ray\|Ray\|fn \|position\|ndc\|unproject" $REG/bevy_picking-0.20.1/src/pointer.rs | head -4...
+The `bevy_picking` backend requires user-supplied rays. Let me check `bevy_camera_controller`, which does camera ray math, and also find the definitive NDC convention. Let me write a quick numeric check with glam 0.33 to settle the sign convention definitively:
+
+[94m[shell][0m $ grep -rln "unproject" $REG/bevy_*-0.20.1/src/ 2>/dev/null | head
+This is the critical detail. Let me verify the NDC unprojection math numerically with glam 0.33 (Bevy's version) before writing the module — I'll confirm the exact convention by round-tripping a world point through Bevy's real projection matrix:
+
+[94m[shell][0m $ cd ndccheck && cat > Cargo.toml <<'EOF' [package] name = "ndccheck" version = "0.1.0" edition = "202...
+[94m[write][0m [95m/tmp/opencode/ndccheck/src/main.rs[0m "//! Verify the mouse-pixel -> world-ray convention against Bevy 0.20's actual
+//! projection matrix (perspective_infinite_reverse, RH, Y-flip).
+
+use glam::{Mat4, Quat, Vec3};
+
+fn main() {
+    // --- c... (2701 chars)"
+[94m[shell][0m $ grep -rn "perspective_infinite_reverse" $REG/glam-0.33.12/src/lib.rs | head
+[94m[shell][0m $ grep -rn "proj\|perspective_infinite" $REG/bevy_math-0.20.1/src/lib.rs | head
+[94m[shell][0m $ sed -n '1418,1425p' $REG/glam-0.33.12/src/f32/sse2/mat4.rs
+Important finding — bevy_math re-exports `glam::camera::rh::proj::directx` as `proj`. Let me verify whether `directx` is Y-up or Y-down:
+
+[94m[shell][0m $ sed -n '180,260p' $REG/glam-0.33.12/src/camera/rh/proj.rs
+Bevy 0.20 uses the `directx` submodule (Z in [0,1], **Y-up**), not Vulkan's Y-down. This is a critical correction. Let me verify glam's camera module availability and that `perspective_infinite_reverse_rh` matches:
+
+[94m[shell][0m $ sed -n '1418,1440p' $REG/glam-0.33.12/src/f32/sse2/mat4.rs
+`Mat4::perspective_infinite_reverse_rh` matches bevy's exact matrix. Let me update the check program to use it and verify the round-trip:
+
+[94m[write][0m [95m/tmp/opencode/ndccheck/src/main.rs[0m "//! Verify the mouse-pixel -> world-ray convention against Bevy 0.20's actual
+//! projection matrix (directx::perspective_infinite_reverse = RH, Y-up, reverse-z).
+
+use glam::{Mat4, Quat, Vec3, Vec4};
+... (3186 chars)"
+[94m[shell][0m $ cd /tmp/opencode/ndccheck && cargo run 2>&1 | tail -20
+[94m[shell][0m $ cd /tmp/opencode/ndccheck && cargo run 2>&1 | grep -E "error\[|E0308|expected|found|--> " | head -20
+[94m[shell][0m $ 45,52p' src/main.rs
+[94m[shell][0m $ cd /tmp/opencode/ndccheck && awk 'NR>=40 && NR<=52 {printf "%d: %s\n", NR, $0}' src/main.rs
+[94m[shell][0m $ grep -rn "rotate\|\.inverse() \*\| \* " /home/combine/agent/physics/avbd-solver/src/maths.rs | head
+[94m[shell][0m $ grep -rln "pub struct Quat" $REG/glam-0.33.12/src/ | head
+[94m[shell][0m $ sed -n '1264,1290p' $REG/glam-0.33.12/src/f32/sse2/quat.rs
+`Quat * Vec3` works fine — the errors are cascading from `.normalized()` (glam 0.33 uses `normalize()`). Let me fix:
+
+[94m[shell][0m $ cd /tmp/opencode/ndccheck && sed -i 's/\.normalized()/.normalize()/g' src/main.rs && cargo run 2>&1 ...
+Round-trip verified — cross product ≈ 5e-7, and corner pixels point the right directions. The convention is the classic Y-up NDC formula. Now let me check the `Window` struct fields so the headless test can set a known resolution:
+
+[94m[shell][0m $ grep -n "pub struct Window\b" -A 60 $REG/bevy_window-0.20.1/src/window.rs | grep -nE "pub [a-z_]+:|p...
+[94m[shell][0m $ grep -n "pub fn resolution" -A 15 $REG/bevy_window-0.20.1/src/window.rs | head -25
+[94m[shell][0m $ grep -rn "WindowResolution" $REG/bevy_window-0.20.1/src/system.rs $REG/bevy_window-0.20.1/src/window...
+[94m[shell][0m $ grep -rn "WindowResolution" $REG/bevy_window-0.20.1/src/lib.rs | head
+[94m[shell][0m $ grep -rn "use.*WindowResolution\|WindowResolution" $REG/bevy_window-0.20.1/src/lib.rs | head
+[94m[shell][0m $ grep -rln "enum WindowResolution" $REG/ 2>/dev/null | head
+[94m[shell][0m $ grep -rn "WindowResolution" $REG/bevy_platform-0.20.1/src/ 2>/dev/null | head
+[94m[shell][0m $ grep -rn "WindowResolution" $REG/bevy_window-0.20.1/src/ | head -20
+[94m[shell][0m $ sed -n '895,990p' $REG/bevy_window-0.20.1/src/window.rs
+`WindowResolution` is a struct with `WindowResolution::new(w, h)` constructor and `width()`/`height()` methods. Let me check how Bevy updates the camera's aspect ratio from the window (the idiomatic pattern for getting window size in a system):
+
+[94m[shell][0m $ grep -rn "fn update.*aspect\|aspect_ratio =\|aspect_ratio:" $REG/bevy_camera-0.20.1/src/*.rs $REG/be...
+[94m[shell][0m $ sed -n '375,410p' $REG/bevy_camera-0.20.1/src/projection.rs
+[94m[shell][0m $ grep -rn "fn .*update.*\|update(&mut self, width\|projection.update\|\.update(width" $REG/bevy_camer...
+[94m[shell][0m $ sed -n '1060,1110p' $REG/bevy_camera-0.20.1/src/camera.rs
+There's a `viewport_to_world` method — the canonical unproject. Let me examine it:
+
+[94m[shell][0m $ grep -n "fn viewport_to_world" -A 60 $REG/bevy_camera-0.20.1/src/camera.rs | head -80
+I have the NDC convention confirmed. Now let me re-read the actual project files to write correct code that matches the existing patterns.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+Now let me read the scenes, core plugin, and solver files.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+Now let me read the solver's key files to understand the exact API for `pick`, `RigidBody`, and `Solver`.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me verify a few API details before writing the module: `PerspectiveProjection` defaults, glam availability in avbd-bevy, and the `Window`/`WindowResolution` API.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[shell][0m $ grep -rn "pub use glam\|pub mod glam\|pub use.*glam" $REG/bevy_math-0.20.1/src/lib.rs | head
+avbd-bevy has glam 0.34 as a direct dependency but uses Bevy's glam 0.33 types via the prelude. My ray math will use only prelude (0.33) types. Let me verify a few remaining API details: `WindowResolution::width/height`, `Transform::from_look_at`, and the message types.
+
+[94m[shell][0m
+[94m[shell][0m $ grep -rn "pub struct MouseButtonInput" -A 8 $REG/bevy_input-0.20.1/src/mouse.rs
+[94m[shell][0m $ grep -n "pub struct Camera" -A 30 $REG/bevy_camera-0.20.1/src/lib.rs | head -40
+[94m[shell][0m $ grep -rn "pub fn from_look_at\|pub fn look_at\|pub fn from_translation" $REG/bevy_transform-0.20.1/s...
+Now let me re-read the existing files to match the codebase style exactly.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+Now let me verify the solver's `pick` API and `RigidBody` fields precisely.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me see the rest of `pick`, the `PickHit` struct, and `Solver::new` defaults.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mpub struct PickHit|pub fn new|pub fn step|pub struct Solver|pub dt|pub iterations|pub steps|pub gravity|pub COLLISION_MARGIN|pub fn pick[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me verify the exact glam projection functions and camera conventions to pin down the NDC math definitively before writing the module.
+
+[94m[shell][0m $ grep -rn "pub fn perspective_infinite_reverse" -A 30 $REG/glam-0.33.12/src/camera/rh/proj.rs 2>/dev/...
+This is a critical distinction. Let me read the full doc comments and the `camera_impl` function for both the `directx` and `vulkan` variants.
+
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.33.12/src/camera/rh/proj.rs[0m
+The doc comments clarify: `directx::perspective_infinite_reverse` (=`<true,false>`) outputs **Y-up** NDC, while `vulkan::` (=`<true,true>`) outputs Y-down. Let me confirm which one Bevy 0.20 actually uses.
+
+[94m[shell][0m $ grep -rn "perspective_infinite_reverse\|perspective_infinite\|projection_matrix\|fn update_projectio...
+Bevy uses `proj::perspective_infinite_reverse` where `proj = glam::camera::rh::proj::directx`. Let me confirm the module boundaries to be 100% certain of the Y-up vs Y-down convention.
+
+[94m[shell][0m $ grep -rn "fn perspective_infinite_reverse" -A 40 $REG/glam-0.33.12/src/camera/rh/camera_impl.rs | he...
+[94m[shell][0m $ grep -rln "fn perspective_infinite_reverse" $REG/glam-0.33.12/src/camera/rh/
+[94m[shell][0m $ awk '/fn perspective_infinite_reverse/,/^    }$/' $REG/glam-0.33.12/src/camera/rh/proj.rs | head -80
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glam-0.33.12/src/camera/rh/proj.rs[0m
+The convention is now confirmed: Bevy uses `directx` = **Y-up NDC, Z in [0,1]**. Let me find the actual matrix construction to verify my forward formula exactly.
+
+[94m[shell][0m $ sed -n '176,245p' $REG/glam-0.33.12/src/camera/rh/proj.rs
+[94m[shell][0m $ grep -rn "mod camera_impl" $REG/glam-0.33.12/src/camera.rs 2>/dev/null
+[94m[shell][0m $ grep -n "fn perspective_infinite_reverse" -A 30 $REG/glam-0.33.12/src/camera/camera_impl.rs
+The convention is now fully confirmed (Y-up NDC, `view_dir = (ndc_x*aspect*tan, ndc_y*tan, -1)`). Now let me verify the message-based input API (`MessageReader`/`MessageWriter`) that Bevy 0.20 uses for mouse events.
+
+[94m[shell][0m $ grep -rn "pub use.*CursorMoved\|pub use.*MouseButtonInput\|pub use.*ButtonState\|pub use.*MouseButto...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/message/message_reader.rs[0m
+Let me look at Bevy's `Camera` ray-casting helpers — there may be an existing method I can use instead of hand-rolling the matrix.
+
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_camera-0.20.1/src/camera.rs[0m
+Bevy's own `viewport_to_ndc` confirms my NDC formula (`ndc.x = 2px/w - 1`, `ndc.y = 1 - 2py/h`). Now I need to nail the forward ray direction. The projection matrix math is subtle, so let me verify empirically with a scratch program using the real glam 0.33. Let me check for the earlier scratch project and the glam build setup.
+
+[94m[shell][0m $ grep -rn "pub fn project_point3a\|pub fn project_point" /home/combine/.cargo/registry/src/index.crat...
+There's the earlier `ndccheck` scratch project. Let me read it to reuse the verified setup.
+
+[94m[shell][0m $ cat /tmp/opencode/ndccheck/Cargo.lock
+[94m[read][0m [95m/tmp/opencode/ndccheck/src/main.rs[0m
+This is exactly the verification I need. It uses `Mat4::perspective_infinite_reverse_rh` (Bevy's exact matrix) and checks the ray passes through the world point. Let me build and run it.
+
+[94m[shell][0m $ cd /tmp/opencode/ndccheck && cargo run --offline 2>&1 | tail -30
+All the conventions have been confirmed. Next, before writing `box_pile.rs`, I'll re-read the current avbd-bevy source file to get the exact API and style.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+Now let me read the pendulum (live scene pattern), scenes, and core plugin.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+I have the full picture of the Bevy crate. Now let me verify the exact solver API (`Solver::pick`, `PickHit`, `RigidBody`) and the Bevy input message structs before writing the scene.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Solver API is confirmed. Now let me verify the Bevy input message structs and the `Window` API for headless tests.
+
+[94m[shell][0m $ grep -n "impl Default for Window" -A 10 $REG/bevy_window-0.20.1/src/window.rs | head -15
+All APIs are verified. I'll quickly check the default value of `Resolution` and how `step_physics` uses `Time` (for headless testing), then write the scene.
+
+[94m[shell][0m $ grep -n "pub struct Resolution" -A 15 $REG/bevy_window-0.20.1/src/window.rs | head -20
+[94m[shell][0m $ grep -rn "impl Default for Resolution" -A 12 $REG/bevy_window-0.20.1/src/ | head -16
+[94m[shell][0m $ grep -rn "pub resolution" $REG/bevy_window-0.20.1/src/window.rs
+[94m[shell][0m $ grep -rn "impl Default for WindowResolution" -A 12 $REG/bevy_window-0.20.1/src/ | head -16
+All confirmed. Let me check two more API details: whether `&World` can be a system param in Bevy 0.20, and how `aspect_ratio` is updated by the camera plugin.
+
+[94m[shell][0m $ grep -n "pub struct PerspectiveProjection" -A 40 $REG/bevy_camera-0.20.1/src/projection.rs | head -5...
+[94m[shell][0m $ grep -rn "impl<'w> SystemParam for &'w World" $REG/bevy_ecs-0.20.1/src/ 2>/dev/null | head -3
+I found that `&World` isn't a system param, so I'll use the standard `for item in &query` pattern instead. Let me verify that `IntoIterator` for `&Query` exists in 0.20.1.
+
+[94m[shell][0m $ grep -rn "pub use bevy_ecs::message" $REG/bevy-0.20.1/src/prelude.rs
+[94m[shell][0m $ grep -rn "MessageReader" $REG/bevy-0.20.1/src/prelude* 2>/dev/null | head -3
+[94m[shell][0m $ grep -rn "pub use bevy_ecs::" $REG/bevy-0.20.1/src/lib.rs | head -20
+[94m[shell][0m $ grep -rn "pub use" $REG/bevy-0.20.1/src/lib.rs | grep -i "ecs\|input\|window" | head -10
+[94m[shell][0m $ ls $REG/bevy-0.20.1/src/
+[94m[shell][0m $ grep -rn "pub mod prelude" $REG/bevy-0.20.1/src/lib.rs
+[94m[shell][0m $ head -80 $REG/bevy-0.20.1/src/lib.rs
+[94m[shell][0m $ grep -rn "MessageReader" $REG/bevy_ecs-0.20.1/src/prelude.rs | head -5
+[94m[shell][0m $ grep -rn "MessageReader" $REG/bevy_ecs-0.20.1/src/lib.rs | head -5
+[94m[shell][0m $ grep -rn "pub fn add_message" -A 8 $REG/bevy_app-0.20.1/src/app.rs | head -14
+All APIs verified. Let me read the rest of `solver.rs` to understand the BDF1 velocity update (critical for the drag design).
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The solver's velocity semantics are clear. Let me verify the camera's aspect-ratio update system exists in bevy_camera 0.20.1, then write the scene.
+
+[94m[shell][0m $ grep -rn "fn update_projection\|fn update.*projection\|aspect_ratio =" $REG/bevy_camera-0.20.1/src/c...
+[94m[shell][0m $ grep -rn "fn update_projection" $REG/bevy_camera-0.20.1/src/ | head -3
+[94m[shell][0m $ grep -rn "\.aspect_ratio" $REG/bevy_camera-0.20.1/src/ $REG/bevy_window-0.20.1/src/ 2>/dev/null | gr...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_camera-0.20.1/src/projection.rs[0m
+[94m[shell][0m $ grep -rn "projection" $REG/bevy_camera-0.20.1/src/camera.rs | grep -i "update\|aspect\|resize" | hea...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_camera-0.20.1/src/camera.rs[0m
+[94m[shell][0m $ grep -rn "WindowResize" $REG/bevy_camera-0.20.1/src/*.rs | head -5
+[94m[shell][0m $ done
+Bevy 0.20.1 doesn't auto-update the aspect ratio — the default 1.0 is the established pattern in this codebase (and it's consistent between the actual app and headless). Next, I'll check the PRD for the expected test ID for US-027, and take a look at the progress file.
+
+[94m[shell][0m $ tail -60 /home/combine/agent/physics/.ralph-tui/progress.md
+Let me view the top of progress.md to see the Codebase Patterns section format.
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now I have everything. Let me verify the `Transform` API in bevy_transform 0.20.1 (the `.scaled()` method, `from_translation`).
+
+[94m[shell][0m $ sed -n '555,575p' $REG/bevy_window-0.20.1/src/window.rs
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+All context gathered. Let me verify a few remaining API details (AspectRatio, `Query::single`, `write_message`, and the mouse event fields) in the Bevy 0.20.1 registry.
+
+[94m[shell][0m $ grep -rn "struct AspectRatio" $REG/bevy_math-0.20.1/src/ | head -3
+[94m[shell][0m $ grep -n "pub fn add_message" $REG/bevy_app-0.20.1/src/app.rs | head -3
+[94m[shell][0m $ sed -n '35,60p' $REG/bevy_input-0.20.1/src/mouse.rs
+Let me verify the `World` system parameter status in Bevy 0.20.1 (important for how I'll structure the drag systems):
+
+[94m[shell][0m $ grep -rn "SystemParam for" $REG/bevy_ecs-0.20.1/src/system/param.rs 2>/dev/null | head -30
+[94m[shell][0m $ grep -rn "SystemParam for" $REG/bevy_ecs-0.20.1/src/ | grep -v "test" | head -40
+All APIs confirmed. Now let me check my verified scratch project for the exact ray math I validated:
+
+[94m[read][0m [95m/tmp/opencode/ndccheck/src/main.rs[0m
+I need to investigate this further. Let me check the details. The scratch project uses `Quat::from_rotation_arc(Vec3::Z, -look)` with a Vec3 as the second argument — let's check the actual glam signature in the registry and the scratch project's version:
+
+[94m[shell][0m $ grep -rn "fn from_rotation_arc" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/g...
+[94m[shell][0m $ grep -n "glam" /home/combine/agent/physics/avbd-solver/Cargo.toml /home/combine/agent/physics/avbd-b...
+[94m[shell][0m $ cat /home/combine/agent/physics/avbd-bevy/Cargo.toml
+[94m[shell][0m $ grep -rn "use glam" /home/combine/agent/physics/avbd-bevy/src/ 2>/dev/null
+[94m[shell][0m $ grep -rn "fn from_rotation_arc" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/g...
+I found that `Quat::from_rotation_arc(from, to)` is an arc rotation that maps `from` to `to`, which validates the camera formula. Now I'll check whether `&World` as a system parameter is deprecated in 0.20.1.
+
+[94m[shell][0m $ sed -n '760,830p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1...
+`&World` is a valid read-only SystemParam. Now let me verify `Window::default()` resolution (1280×720) for the headless test:
+
+[94m[shell][0m $ grep -n "impl Default for WindowResolution" -A 10 $REG/bevy_window-0.20.1/src/window_resolution.rs 2...
+[94m[shell][0m $ grep -rn "1280\|720" $REG/bevy_window-0.20.1/src/window_resolution.rs | head -5
+[94m[shell][0m $ grep -rn "1280\|720" $REG/bevy_window-0.20.1/src/window.rs | head -5
+[94m[shell][0m $ sed -n '900,930p' $REG/bevy_window-0.20.1/src/window.rs
+Let me verify how multiple `MessageReader`s of the same type share events in Bevy 0.20 (matters for my drag system design):
+
+[94m[shell][0m $ sed -n '1,160p' $REG/bevy_ecs-0.20.1/src/message/message_reader.rs
+Let me verify how `write_message` handles the `Messages` resource initialization (important for the headless drag test):
+
+[94m[shell][0m $ grep -rn "add_message" $REG/bevy_input-0.20.1/src/ | head -5
+Important finding — Bevy 0.20's InputPlugin registers `MouseMotion`, not `CursorMoved`. Let me check what the input plugin actually writes for cursor movement:
+
+[94m[shell][0m $ grep -rn "write_message\|MouseMotion" $REG/bevy_input-0.20.1/src/mouse.rs | head -20
+[94m[shell][0m $ grep -rn "MouseMotion" $REG/bevy_window-0.20.1/src/event.rs | head -3
+`MouseMotion` only carries a delta — no absolute position. Let me check who writes `CursorMoved` in the live app:
+
+[94m[shell][0m $ ls $REG/bevy_window-0.20.1/src/
+[94m[shell][0m $ grep -n "CursorMoved\|write_message" $REG/bevy_window-0.20.1/src/system.rs | head -20
+[94m[shell][0m $ grep -rln "WindowEvent" $REG/bevy_window-0.20.1/src/ $REG/bevy_internal-0.20.1/src/ 2>/dev/null | he...
+[94m[shell][0m $ sed -n '95,140p' $REG/bevy_window-0.20.1/src/lib.rs
+[94m[shell][0m $ grep -n "CursorMoved\|write_message" $REG/bevy_winit-0.20.1/src/system.rs | head -20
+[94m[shell][0m $ wc -l $REG/bevy_winit-0.20.1/src/system.rs
+[94m[shell][0m $ grep -rn "WindowEvent::CursorMoved\|MessageReader<WindowEvent>" $REG/bevy_window-0.20.1/src/ $REG/be...
+[94m[shell][0m $ sed -n '920,975p' $REG/bevy_winit-0.20.1/src/state.rs
+The live app writes `CursorMoved` (with absolute position) via the winit backend — my design works for both live and headless. Let me confirm the input plugin writes `MouseButtonInput`:
+
+[94m[shell][0m $ grep -n "mouse_button_input_system" -A 25 $REG/bevy_input-0.20.1/src/mouse.rs | sed -n '1,40p'
+All event plumbing confirmed. Let me check existing test IDs to pick unused ones for the new tests:
+
+[94m[shell][0m $ grep -rn "fn t[0-9]*_" /home/combine/agent/physics/avbd-bevy/src/ | sed 's/.*fn /  /' | sort | uniq ...
+All verification complete. Now I have the full picture:
+- The live app writes `CursorMoved` (absolute position) via the winit backend, and writes `MouseButtonInput` via the input plugin
+- Headless tests need `app.add_message::<T>()` + `world.write_message(...)`
+- `Quat::from_rotation_arc(from, to)` rotates `from` to `to`, so `from_rotation_arc(Z, -look)` makes the camera (which looks in the local −Z direction) point at the target
+- `&World` is a valid read-only SystemParam
+
+Now I'll write `box_pile.rs`:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m "//! Box pile scene + drag interaction (US-027).
+//!
+//! A fixed ground slab, a pyramid of 14 unit-cube boxes (3×3 / 2×2 / 1×1
+//! layers), and a ball dropped from rest at (0, 4, 0). The ball visibly
+/... (21466 chars)"
+I've created `box_pile.rs`. Now let me verify the exact API signatures and existing patterns before wiring everything up. Let me read the relevant files in parallel.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+Now let me verify the exact `Solver::pick` signature, `PickHit` fields, and `RigidBody`/`Solver` struct fields so my calls compile.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+I have the solver API confirmed. The critical open question is whether multiple `MessageReader<CursorMoved>` systems share a single message cursor (which would affect my drag design). Let me verify this precisely.
+
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/message/message_reader.rs[0m
+[94m[grep][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/message/mod.rs[0m pattern: [96mstruct MessageCursor|fn read|pub fn|fn iter|MessageId|impl.*MessageCursor[0m
+Let me look at the `MessageCursor` implementation to determine whether the cursor is shared per-message-type or per-system.
+
+[94m[grep][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/message/mod.rs[0m pattern: [96mpub struct MessageCursor|impl.*MessageCursor|pub fn read|pub fn clear|pub fn is_empty|pub fn len|read(&mut self|fn read|cursor|written|fn init[0m
+[94m[grep][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/message/mod.rs[0m pattern: [96mMessageCursor[0m
+The cursor is **per-system** (`Local<MessageCursor>`), which means each `MessageReader<CursorMoved>` has its own independent cursor — so both `update_mouse_position` and `update_drag_target` will independently see every cursor message. My drag design is sound.
+
+Let me verify the prelude re-exports for the event types I use, and check the solver lib.rs module structure.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[grep][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0.20.1/src/prelude.rs[0m pattern: [96mCursorMoved|MouseButton|ButtonState[0m
+[94m[shell][0m $ find $REG/bevy-0.20.1 -name "lib.rs" -maxdepth 2 2>/dev/null | head
+[94m[shell][0m $ find $REG/bevy-0.20.1 -name "prelude*" 2>/dev/null
+[94m[shell][0m $ grep -n "CursorMoved\|MouseButton\|ButtonState" "$PRELUDE" 2>/dev/null
+[94m[shell][0m $ grep -rn "pub struct MouseButton\|pub enum ButtonState" $REG/bevy_input-0.20.1/src/mouse.rs 2>/dev/n...
+[94m[shell][0m $ grep -n "pub use\|pub mod" $REG/bevy_input-0.20.1/src/lib.rs | head -30
+[94m[shell][0m $ grep -n "pub use\|pub mod" $REG/bevy_input-0.20.1/src/lib.rs | sed -n '1,30p'
+[94m[shell][0m $ grep -n "Window" $REG/bevy_internal-0.20.1/src/prelude.rs | head
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_internal-0.20.1/src/prelude.rs[0m
+All APIs confirmed. Key findings:
+- `bevy::prelude::*` already includes `CursorMoved`, `Window`, and `MouseButton` (via window/input preludes), but **not** `ButtonState` — I need an explicit import.
+- `avbd_solver::body::RigidBody` and `avbd_solver::solver::Solver` are public.
+
+Now let me refine `box_pile.rs`: add the `ButtonState` import, fix the sphere radius (0.75 would visually sink into the cube; 0.5 is inscribed in the unit-cube body), make `world_to_screen` test-only, and clean up the system ordering (remove the double registration of `update_drag_target`).
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now let me update `main.rs` to make the box pile the live scene (the pendulum stays as a test-only reference scene, matching the existing `SpringChainPlugin` pattern), and update the header comment.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+Now move the core plugin's static box off the pile (it currently sits at the origin, directly on top of the pile's base cube):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+Now let me review the full `box_pile.rs` to verify consistency before building:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+The file looks correct. Let me build the workspace to catch any compilation issues:
+
+[94m[shell][0m $ cargo build --workspace 2>&1 | tail -40
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Let me check the `MessageReader` iterator impl and the `SolverResource` definition:
+
+[94m[shell][0m $ grep -n "SolverResource" /home/combine/agent/physics/avbd-bevy/src/physics.rs | head
+[94m[shell][0m $ grep -rn "pub struct MessageReader" $REG/bevy_ecs-0.20.1/src/ 2>/dev/null
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/message/message_reader.rs[0m
+`MessageReader` doesn't implement `Iterator` — it needs `.read()`. Let me rebuild to see the full error list:
+
+[94m[shell][0m $ cargo build --workspace 2>&1 | grep -E "^error|^warning: unused|-->" | head -60
+I'll check the definition of `SolverResource` and verify the exact signature of `apply_drag_velocity`:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[shell][0m $ grep -n "apply_drag_velocity\|ResMut<SolverResource>\|Res<SolverResource>" /home/combine/agent/physi...
+`SolverResource` has `pub solver: Solver`, and the signature shows `ResMut` — let me see the raw bytes of that function to understand the E0596:
+
+[94m[shell][0m $ sed -n '313,323p' /home/combine/agent/physics/avbd-bevy/src/box_pile.rs | cat -A | head -15
+The code looks right — E0596 may be cascading. Let me see the rest of the file (tests) and check `PerspectiveProjection::aspect_ratio`'s type:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[shell][0m $ grep -rn "pub struct MouseButtonInput" $REG/bevy_input-0.20.1/src/button_input.rs
+[94m[shell][0m $ grep -rn "pub struct MouseButtonInput" $REG/bevy_input-0.20.1/src/
+I've confirmed that `aspect_ratio` is `f32` (no `.ratio()`), and that `MouseButtonInput` is in `bevy::input::mouse`. I'll now apply all the fixes:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[shell][0m $ cargo build --workspace 2>&1 | grep -E "^error|^warning: unused|-->" | head -40
+Let me get the full error details:
+
+[94m[shell][0m $ cargo build --workspace 2>&1 | grep -B2 -A15 "E0596" | head -80
+The cause has been identified — there are two different problems:
+1. In Bevy 0.20, `Query::single` takes `&mut World`
+2. `ResMut` bindings need `mut` for auto-deref-mut to work
+
+Let's check whether `&mut World` is a valid SystemParam in bevy_ecs 0.20.1:
+
+[94m[shell][0m $ grep -rn "pub fn single" $REG/bevy_ecs-0.20.1/src/query.rs 2>/dev/null | head -3
+[94m[shell][0m $ grep -rn "pub fn single" $REG/bevy_ecs-0.20.1/src/query.rs 2>/dev/null | head
+Both `&World` and `&mut World` are valid SystemParams, and `single` requires `&mut World`. For consistency, let's check how the existing code in the repository does queries:
+
+[94m[shell][0m $ sed -n '2015,2050p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20...
+`single` takes `&mut self` + `&World`. So the mutability requirement must come from `World::query` itself. Let me verify:
+
+[94m[shell][0m $ sed -n "$(grep -n 'pub fn query\b' $REG/bevy_ecs-0.20.1/src/world.rs | head -1 | cut -d: -f1),+8p" $...
+[94m[shell][0m $ grep -rn "pub fn query\b" $REG/bevy_ecs-0.20.1/src/ | head -5
+`World::query` takes `&mut self` in 0.20.1 — so the systems need `world: &mut World`. Let me check the existing pattern in core_plugin.rs:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+Let me see how the existing tests handle the `world` binding:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+The existing test pattern is `let world = app.world_mut(); let mut query = world.query::<...>(); query.iter(world)`. To make sure my t22 fix follows the same approach, let me check the signatures of `QueryState::iter`/`single`:
+
+[94m[shell][0m $ sed -n "$(grep -n 'pub fn iter<' $REG/bevy_ecs-0.20.1/src/query/state.rs | head -1 | cut -d: -f1),+6...
+All confirmed. Now let me apply the fixes — `world: &mut World` for the systems and helpers, `mut solver`, and the test pattern:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now I need to check the full `pick_ray`/`world_to_screen` — passing both `&mut World` and a `&Window` borrowed from it would be a borrow conflict. Let me view them:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Next, I'll rewrite both helpers to be self-contained (querying the window internally and copying out the data so that borrows don't conflict). I'll use small `camera_data`/`window_size` helpers to avoid the borrow conflict between `&mut World` and the borrowed `&Window`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now update the callers in the systems and test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[shell][0m $ cargo build --workspace 2>&1 | grep -E "^error|^warning: unused|-->" | head -40
+Build passes (only the pre-existing `rayon` warning). Now run the full test suite:
+
+[94m[shell][0m $ cargo test --workspace 2>&1 | tail -30
+The test build fails — `World::spawn` returns `EntityWorldMut` in 0.20. Let me check the exact API:
+
+[94m[shell][0m $ grep -rn "impl.*EntityWorldMut" $REG/bevy_ecs-0.20.1/src/world/*.rs 2>/dev/null | head -3
+[94m[shell][0m $ ls $REG/bevy_ecs-0.20.1/src/world/ | head -20
+[94m[shell][0m $ grep -rn "pub fn id" $REG/bevy_ecs-0.20.1/src/world/entity_access.rs 2>/dev/null | head -5
+[94m[shell][0m $ grep -n "pub fn id\|pub fn entity\|impl.*Deref.*EntityWorldMut" $REG/bevy_ecs-0.20.1/src/world/entit...
+`EntityWorldMut` has `.id()`. Fixing the test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "^error|^warning: unused|test result|running|FAILED|passed|fai...
+I found that `&mut World` as a SystemParam causes conflicts (B0002). Let me check how it declares access:
+
+[94m[shell][0m $ sed -n '780,870p' $REG/bevy_ecs-0.20.1/src/system/system_param.rs
+[94m[shell][0m $ grep -rn "require_exclusive_access" $REG/bevy_ecs-0.20.1/src/system/system_access.rs | head -3
+[94m[shell][0m $ sed -n '150,215p' $REG/bevy_ecs-0.20.1/src/system/access.rs
+Important realization: In Bevy 0.20, `&mut World` can't be combined with other world access parameters. Let's see how the existing systems in this repo are querying the world:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+The repo pattern is `Query` as a system param, iterated via `&mut query`. Let me verify the Iterator impl:
+
+[94m[shell][0m $ grep -n "fn iter(" $REG/bevy_ecs-0.20.1/src/query/state.rs | head
+[94m[shell][0m $ grep -rn "impl.*IntoIterator for &mut Query" $REG/bevy_ecs-0.20.1/src/ | head
+[94m[shell][0m $ grep -n "impl.*IntoIterator for &mut Query\|impl<'w, 's, D: IterQueryData, F: QueryFilter> IntoItera...
+`&mut Query` implements `IntoIterator`. Let me confirm the system `Query` type has an `iter` method:
+
+[94m[shell][0m $ grep -n "pub fn iter\b\|pub fn iter_mut\|pub fn iter_inner" $REG/bevy_ecs-0.20.1/src/system/query.rs...
+The system's `Query` parameter has `iter()`/`iter_mut()`. The correct design: use the **`Query` system parameter** (shared access, no conflicts) instead of `&mut World`. Let's check the current state of the file around the helpers and systems:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now I'll rewrite the helper functions and systems to use `Query` system params. First let me view the scene-building part to confirm the camera setup:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now I have the complete picture. Let me restructure the helpers and systems to use `Query` system params:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "^error|test result|running|FAILED|panicked|assertion" | head ...
+t22 passes now. Let me see the t21 failure details:
+
+[94m[shell][0m $ cargo test --workspace box_pile 2>&1 | grep -B5 -A25 "t21.*FAILED\|panicked\|assertion" | head -60
+t21 fails because the messages aren't registered in that headless app. The clean fix: register the messages in `BoxPilePlugin::build` itself (idempotent — the real app's WindowPlugin/InputPlugin already register them):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[shell][0m $ cargo test --workspace 2>&1 | grep -E "^error|test result|running|FAILED|panicked|assertion" | head ...
+All 137 tests pass (135 baseline + t21/t22). Let me check for warnings in the new code and then run the live app:
+
+[94m[shell][0m $ echo "=== build done ==="
+Clean build. Now run the live app for 30s (expecting exit code 124 = timeout, not crash):
+
+[94m[shell][0m $ echo "EXIT_CODE=${PIPESTATUS[0]}"
+The app ran for a full 30 seconds (exit code 124 = timeout, no crash). Let me quickly verify the claim that the projection's aspect ratio is not updated by Bevy (which would affect the accuracy of picking on non-square windows):
+
+[94m[shell][0m $ grep -rn "fn update_projection\|aspect_ratio =" $REG/bevy_camera-0.20.1/src/projection.rs | head
+[94m[shell][0m $ grep -rn "update_projection\|set_aspect\|update_projection_matrix" $REG/bevy_camera-0.20.1/src/ | gr...
+[94m[shell][0m $ grep -rln "PerspectiveProjection" $REG/bevy_render-0.20.1/src/ 2>/dev/null | head -5
+[94m[shell][0m $ sed -n '1050,1110p' $REG/bevy_camera-0.20.1/src/camera.rs
+I've confirmed that there is no system to automatically update the aspect (that call is only within the test helper). Therefore, the ray always matches the actual projection matrix. All acceptance criteria have been verified:
+- ✅ `cargo build --workspace` passes
+- ✅ `cargo test --workspace`: 137 passing (129 solver + 8 bevy, baseline 135 + t21/t22)
+- ✅ `timeout 30 cargo run --package avbd-bevy`: exit code 124 (timeout), no panic
+
+Next, I'll update the progress log. Let me check its structure:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+I'll read the rest of the progress log to append the US-027 section in the right place:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me verify the final state of `box_pile.rs` so the progress log entries are accurate:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+Now let me quickly verify the `main.rs` and `core_plugin.rs` changes for the "Files changed" section:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+All details confirmed. Now I'll add the reusable patterns to the top "Codebase Patterns" section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now append the US-027 section at the end of the file:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Progress log updated. Let me do a final sanity check on the working tree state:
+
+[94m[shell][0m $ git status --short && echo "---" && git diff --stat
+All done. Final state verified:
+
+**Implementation (US-027 — Box pile scene + drag interaction):**
+- `avbd-bevy/src/box_pile.rs` (new): box pile scene (fixed ground + 14-cube pyramid + ball dropped from rest at (0, 4, 0), rendered as an inscribed sphere), mouse-drag interaction picking a body via `Solver::pick` and driving its velocity toward the cursor ray ∩ plane-through-center, plus two headless tests (`t21` ball settles on pile, `t22` drag moves the picked body)
+- `main.rs`: `BoxPilePlugin` is the live scene; pendulum kept as reference with `#[allow(dead_code)]`
+- `core_plugin.rs`: static red box moved to (6, 0.5, 6) so it doesn't overlap the pile base
+- `.ralph-tui/progress.md`: appended `## 2026-12-05 - US-027` (What was implemented / Files changed / Learnings / Validation) and added 9 reusable patterns to the Codebase Patterns section
+
+**Validation (all green):**
+- `cargo build --workspace` — passes (only pre-existing `rayon`/`criterion` unused-dep warnings)
+- `cargo test --workspace` — 137 passing, 0 failed (129 solver + 8 bevy; baseline 135 + new t21/t22, nothing deleted/weakened)
+- `timeout 30 cargo run --package avbd-bevy` — full 30 s run, exit code 124 (timeout, no crash/panic)
+- No git commits made (engine commits automatically)
+
+Key pitfalls solved this session: `&mut World` as a system param conflicts with all other world-access params in Bevy 0.20 (B0002) → switched to `Query` params with `.iter()`; `MessageReader` isn't an Iterator → `events.read()`; `World::spawn` returns `EntityWorldMut` → `.id()`; pick ray computed manually since `viewport_to_world` needs the camera system's `clip_from_view` (unavailable headless).
+
+<promise>COMPLETE</promise>

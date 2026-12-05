@@ -3,10 +3,10 @@
   "sessionId": "d80e6bd0-dc06-481e-9f2e-866052391c1f",
   "status": "running",
   "startedAt": "2026-12-04T19:57:24.248Z",
-  "updatedAt": "2026-12-04T22:13:00.374Z",
-  "currentIteration": 8,
+  "updatedAt": "2026-12-05T02:35:35.446Z",
+  "currentIteration": 11,
   "maxIterations": 5,
-  "tasksCompleted": 8,
+  "tasksCompleted": 9,
   "isPaused": false,
   "agentPlugin": "opencode",
   "trackerState": {
@@ -95,12 +95,43 @@
       "durationMs": 502967,
       "startedAt": "2026-12-04T22:04:36.262Z",
       "endedAt": "2026-12-04T22:12:59.229Z"
+    },
+    {
+      "iteration": 9,
+      "status": "completed",
+      "taskId": "US-027",
+      "taskTitle": "Box pile scene + drag interaction",
+      "taskCompleted": true,
+      "durationMs": 5826065,
+      "startedAt": "2026-12-04T22:13:00.360Z",
+      "endedAt": "2026-12-04T23:50:06.425Z"
+    },
+    {
+      "iteration": 10,
+      "status": "failed",
+      "taskId": "US-013",
+      "taskTitle": "Add flag scene",
+      "taskCompleted": false,
+      "durationMs": 5291748,
+      "startedAt": "2026-12-04T23:50:07.946Z",
+      "endedAt": "2026-12-05T01:18:19.694Z"
+    },
+    {
+      "iteration": 11,
+      "status": "completed",
+      "taskId": "US-015",
+      "taskTitle": "Add debug draw",
+      "taskCompleted": false,
+      "durationMs": 4633499,
+      "startedAt": "2026-12-05T01:18:20.782Z",
+      "endedAt": "2026-12-05T02:35:34.281Z"
     }
   ],
   "skippedTaskIds": [],
   "cwd": "/home/combine/agent/physics",
   "activeTaskIds": [
-    "US-027"
+    "US-013",
+    "US-015"
   ],
   "subagentPanelVisible": false
 }

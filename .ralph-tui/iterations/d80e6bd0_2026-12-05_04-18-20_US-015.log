@@ -1,0 +1,553 @@
+# Iteration 11 Log
+
+## Metadata
+
+- **Task ID**: US-015
+- **Task Title**: Add debug draw
+- **Description**: As a developer, I want debug drawing of contact points, constraint normals, and velocity arrows, so that I can debug the solver's contacts and forces.
+- **Status**: completed
+- **Task Completed**: No
+- **Promise Detected**: No
+- **Started At**: 2026-12-05T01:18:20.782Z
+- **Ended At**: 2026-12-05T02:35:34.281Z
+- **Duration**: 1h 17m 13s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -maxdepth 2 -type f -name "*.toml" | head -20 && echo "---" && ls /...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now let me look at the `Force` trait, solver lib, and the bevy crate setup:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[shell][0m $ grep -n 'bevy' /home/combine/agent/physics/Cargo.lock | head -30
+[94m[shell][0m $ ls ~/.cargo/registry/src/*/ 2>/dev/null | grep bevy | head
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_render-0.20.1/src/ | head...
+[94m[shell][0m $ grep -rln "DebugDraw" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_render...
+[94m[shell][0m $ grep -rn "DebugDraw" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_interna...
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ | grep -i bevy | head -40
+[94m[shell][0m $ head -100 /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.20.1/src/...
+[94m[shell][0m $ grep -n "pub mod\|pub use" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0...
+[94m[shell][0m $ sed -n '/^\[features\]/,/^\[dependencies\]/p' /home/combine/.cargo/registry/src/index.crates.io-1949...
+[94m[shell][0m $ grep -n "default" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0.20.1/Car...
+[94m[shell][0m $ grep -rn "pub use" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0.20.1/sr...
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0.20.1/src/ | head -30
+[94m[shell][0m $ grep -n "pub use\|pub mod" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0...
+[94m[shell][0m $ grep -n "gizmos\|Gizmos" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_int...
+[94m[shell][0m $ grep -n "pub fn " /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.2...
+[94m[shell][0m $ sed -n '400,470p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.2...
+[94m[shell][0m $ sed -n '180,240p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.2...
+[94m[shell][0m $ grep -rn "GizmosPlugin" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-...
+[94m[shell][0m $ grep -rln "struct DefaultPlugins" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f...
+[94m[shell][0m $ grep -rn "GizmoPlugin" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy-0.20....
+[94m[shell][0m $ sed -n '40,110p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_internal-0....
+[94m[shell][0m $ grep -n "impl.*SystemParam for Gizmos\|impl.*SystemParam" /home/combine/.cargo/registry/src/index.cr...
+[94m[shell][0m $ sed -n '180,290p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.2...
+[94m[shell][0m $ sed -n '1,180p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.20....
+[94m[shell][0m $ grep -rn "GizmoBuffer" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmo...
+[94m[shell][0m $ sed -n '288,370p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.2...
+Now let me check the maths module (for the `transform` helper) and the `flag.rs`/`core_plugin.rs` for context:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+[94m[shell][0m $ grep -n "transform" /home/combine/agent/physics/avbd-solver/src/maths.rs | head
+Let me check how `Deferred` works in Bevy 0.20 ECS to understand buffer sharing:
+
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/system/par...
+[94m[shell][0m $ grep -rln "pub struct Deferred" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/b...
+[94m[shell][0m $ sed -n '140,300p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_gizmos-0.2...
+[94m[shell][0m $ grep -rn "add_plugins" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0...
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.20.1/src/
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_input-0.20.1/src/
+[94m[shell][0m $ grep -n "VirtualKeyCode\|KeyEventState" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b...
+[94m[shell][0m $ grep -n "pub struct Deferred" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bev...
+[94m[shell][0m $ sed -n '1215,1300p' /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20...
+[94m[shell][0m $ grep -n "fn from_world\|trait SystemBuffer" -A 15 /home/combine/.cargo/registry/src/index.crates.io-...
+[94m[shell][0m $ grep -n "pub struct GizmoAsset" -A 20 /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b...
+[94m[shell][0m $ grep -rn "pub struct GizmoAsset" -A 25 /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5...
+I have a solid understanding of the codebase from prior exploration. Let me re-read the critical files I need for the exact API details before implementing.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Now let me read the bevy-side files and the solver's body/solver definitions:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+Now let me read the flag scene, box_pile (tests), and scenes module:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+Let me check the remaining bevy files and scan all existing test names to pick the next free test number:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/pendulum.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mfn t\d+_[0m
+I'll continue from where the exploration left off. Let me read the key files in full to get exact details for implementation.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now let me read the manifold force, box_pile tests, and math helpers:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+Let me check the math helpers, core plugin, and scenes module:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub fn (transform|rotate|diagonal)\([0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/core_plugin.rs[0m
+Let me verify the Solver struct and the flag plugin registration:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mpub struct Solver|pub bodies|pub forces|pub dt|pub steps[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m pattern: [96mimpl Plugin for FlagPlugin|fn build|add_systems|add_message|init_resource[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+I have the full picture now. Let me verify the Bevy 0.20 API details from the cargo registry (KeyboardInput fields, command flush timing):
+
+[94m[shell][0m $ find ~/.cargo/registry/src -maxdepth 2 -name "bevy_input-*" -type d 2>/dev/null
+[94m[grep][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.20.1/src/app.rs[0m pattern: [96mapply_commands|end of the frame|deferred[0m
+[94m[grep][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_input-0.20.1/src[0m pattern: [96mpub struct KeyboardInput[0m
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_input-0.20.1/src/keyboard.rs[0m
+[94m[shell][0m $ grep -rn "apply_commands" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ap...
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ | grep -i "bevy" | head -40
+[94m[shell][0m $ grep -rn "fn update" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.2...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.20.1/src/app.rs[0m
+[94m[shell][0m $ grep -rn "apply" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_core_app-0....
+[94m[shell][0m $ grep -rln "apply_commands" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ 2>/de...
+[94m[shell][0m $ grep -rn "commands" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20...
+[94m[shell][0m $ grep -rn "flush_commands\|\.flush()" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b5...
+[94m[shell][0m $ grep -rn "fn update" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_core_ap...
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ | grep core_app
+[94m[shell][0m $ grep -rn "fn update" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.2...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.20.1/src/sub_app.rs[0m
+[94m[shell][0m $ grep -n "fn run_default_schedule\|fn run_schedule\|flush" /home/combine/.cargo/registry/src/index.cr...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_app-0.20.1/src/sub_app.rs[0m
+[94m[shell][0m $ grep -rn "fn run_schedule\|flush_commands" /home/combine/.cargo/registry/src/index.crates.io-1949cf8...
+[94m[shell][0m $ grep -rn "flush_commands" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ec...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/world/mod.rs[0m
+[94m[shell][0m $ grep -n "flush" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/s...
+[94m[shell][0m $ grep -rn "pub fn run" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0....
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/schedule/schedule.rs[0m
+[94m[shell][0m $ grep -n "fn schedule_scope" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_...
+[94m[shell][0m $ grep -rn "flush" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/...
+[94m[shell][0m $ grep -n "deferred\|end of the frame\|end of the phase\|end of the update\|flush" /home/combine/.carg...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/system/commands/mod.rs[0m
+[94m[shell][0m $ grep -rn "ApplyDeferred" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs...
+Let me verify the `World::spawn` and despawn API for a `&mut World`-only system:
+
+[94m[shell][0m $ grep -n "pub fn spawn\b\|pub fn entity\b\|pub fn despawn\|pub fn insert\b\|pub fn resource\b\|pub fn...
+Let me check the `QueryState` API to understand how to iterate queries in a `&mut World` context:
+
+[94m[shell][0m $ grep -n "impl.*QueryState\|pub fn iter\|pub fn iter_mut\|pub fn single\|pub fn get\|fn into_iter" /h...
+[94m[shell][0m $ grep -n "pub fn iter\|pub fn iter_mut\|pub fn single\|pub fn get\b" /home/combine/.cargo/registry/sr...
+[94m[shell][0m $ grep -rln "pub struct QueryState" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f...
+[94m[shell][0m $ grep -n "pub fn iter\|pub fn iter_mut\|pub fn single\|pub fn get\b\|pub fn count" /home/combine/.car...
+Let me check how `Query` parameters are iterated in systems (count, entity IDs):
+
+[94m[shell][0m $ grep -rn "pub fn iter\|pub fn iter_mut\|impl.*IntoIterator for &mut Query\|impl.*IntoIterator for Qu...
+[94m[shell][0m $ grep -rn "impl.*IntoIterator for &mut Query" /home/combine/.cargo/registry/src/index.crates.io-1949c...
+[94m[shell][0m $ grep -rn "IntoIterator for.*Query" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_ecs-0.20.1/src/system/query.rs[0m
+[94m[shell][0m $ grep -n "pub fn world_mut\|pub fn world(" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c...
+[94m[shell][0m $ grep -n "^    D,\|    D," /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_in...
+[94m[read][0m [95m/home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bevy_input-0.20.1/src/keyboard.rs[0m
+Let me verify how `.after()` behaves when the referenced system isn't registered, and check the `write_message` API:
+
+[94m[shell][0m $ grep -rn "pub fn write_message" /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/b...
+I'll pick up where I left off — exploration is complete, so now I'll implement US-015. Let me re-verify the current state of the key files.
+
+[94m[read][0m [95mavbd-solver/src/force.rs[0m
+[94m[read][0m [95mavbd-solver/src/forces/manifold.rs[0m
+Now let me read the Bevy-side files I'll need to integrate with:
+
+[94m[read][0m [95mavbd-bevy/src/physics.rs[0m
+[94m[read][0m [95mavbd-bevy/src/main.rs[0m
+[94m[read][0m [95mavbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95mavbd-bevy/src/flag.rs[0m
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95mavbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95mavbd-solver/src/lib.rs[0m
+[94m[read][0m [95mavbd-solver/src/body.rs[0m
+[94m[read][0m [95m.ralph-tui/progress.md[0m
+I have the full picture. Let me check git status and the `maths.rs` helpers, then start implementing.
+
+[94m[grep][0m [95mavbd-solver/src/maths.rs[0m pattern: [96mpub fn transform|pub fn rotate[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short && git log --oneline -3
+Now let me check the solver's `step()` and defaults, plus verify some Bevy 0.20 API details I'll rely on (`Commands::spawn` return type, `KeyboardInput` fields, `Sphere` struct):
+
+[94m[read][0m [95mavbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '126,175p' bevy_inpu...
+[94m[read][0m [95mavbd-solver/src/force.rs[0m
+[94m[read][0m [95mavbd-solver/src/forces/manifold.rs[0m
+[94m[read][0m [95mavbd-bevy/src/main.rs[0m
+[94m[read][0m [95mavbd-bevy/src/physics.rs[0m
+[94m[read][0m [95mavbd-bevy/src/flag.rs[0m
+Now let me look at the rest of `box_pile.rs` (the drag system + test patterns) and the solver's step flow:
+
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95mavbd-solver/src/solver.rs[0m
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+I now have the full picture. Let me verify the specific Bevy 0.20 API details I'll rely on (keyboard `Key` variants, `Commands::get_mut`, `Sphere` in prelude, `KeyboardInput` path):
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== Commands::get_mut...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== Key enum (G varia...
+`Commands::get_mut` doesn't exist in 0.20. Let me check what's available on `Commands` and verify `Key` variants / `Sphere` / `From<Sphere>`:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== Commands pub fn l...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== Key enum variants...
+`Commands::get_mut` doesn't exist in 0.20, but `Commands::entity(entity)` + `.insert(...)` does. However, the cleaner approach matching this codebase's pattern is a `Query<(&DebugDrawEntity, &mut Transform)>`. Let me check `core_plugin.rs` and confirm the `Key`/`KeyCode` variants plus `Sphere`:
+
+[94m[read][0m [95mavbd-bevy/src/core_plugin.rs[0m
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== Key variants ==="...
+Let me see the full `Key` enum to confirm character key variants (e.g. `Key::G`):
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '816,990p' bevy_inpu...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '275,340p' bevy_inpu...
+[94m[shell][0m $ grep -rn "pub use" bevy-0.20.1/src/prelude/mod.rs 2>/dev/null | head -20
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "pub struct Sphere...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "struct Sphere" be...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rln "pub struct Spher...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1,55p' bevy_mesh-0....
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "pub struct Sphere...
+[94m[shell][0m $ grep -n "pub mod prelude\|mod prelude\|pub use" bevy-0.20.1/src/lib.rs | head -30
+[94m[shell][0m $ ls -d bevy_internal-* 2>/dev/null
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "Sphere\|Segment3d\...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && wc -l bevy_internal-0.20.1/...
+[94m[shell][0m $ ls bevy_input-0.20.1/src/
+[94m[shell][0m $ 
+[94m[shell][0m $ ls bevy_internal-0.20.1/src/ | head -40
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "prelude" bevy_inpu...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '44,80p' bevy_input-...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub mod keyboard\|...
+I have everything I need for the API. Let me check the box_pile constants (body layout, `BALL_BODY`) so my tests reference the right body indices:
+
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+I have the API details I need. Now let me read the exact files I'll be modifying so my code matches the existing patterns:
+
+[94m[read][0m [95mavbd-bevy/src/main.rs[0m
+[94m[read][0m [95mavbd-solver/src/force.rs[0m
+Now let me read the manifold and the bevy physics module:
+
+[94m[read][0m [95mavbd-solver/src/forces/manifold.rs[0m
+Now the Bevy-side modules:
+
+[94m[read][0m [95mavbd-bevy/src/physics.rs[0m
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+[94m[read][0m [95mavbd-bevy/src/flag.rs[0m
+I've grasped the overall picture. Before writing the code, let me verify the remaining 3 API details: the exact fields of `KeyboardInput` and the derives on `Key`, the anti-parallel behavior of `Quat::from_rotation_arc` in glam 0.33, and the behavior of the Bevy schedule's `.after()` for systems that don't exist:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== KeyboardInput str...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && echo "=== glam from_rotatio...
+`KeyboardInput` has `text: Option<SmolStr>` and `repeat: bool`, and `Key` derives `PartialEq`. Next, let's look for the correct bevy_math version and the anti-parallel behavior of glam:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && ls -d bevy_math-* glam-* 2>...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub fn from_rotati...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && ls glam-0.33.12/src/ && gre...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '330,400p' glam-0.33...
+`from_rotation_arc` handles antiparallel vectors properly (a 180° rotation around an arbitrary orthonormal axis), so no special casing is needed. Next, let's check the safety of `.after()` against non-existent systems in the Bevy schedule:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "fn after\|fn befo...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && ls bevy_ecs-0.20.1/src/ && ...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "pub fn after\|pub...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "after\|before" be...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "after\|before" be...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1,120p' bevy_ecs-0....
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "dependencies\|Sys...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "dependencies\|Dep...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "dependencies" bev...
+Now let me check the solver's public API (lib.rs) and the solver's `step`/default gravity to make sure my tests align:
+
+[94m[read][0m [95mavbd-solver/src/lib.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "gravity\|pub struct Solver\|pub fn new\|pub fn step\|pub ...
+Let me verify the `RigidBody` fields and `maths::transform` signature:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "pub struct RigidBody" -A 30 avbd-solver/src/body.rs | hea...
+Let me verify the `forces` module structure and check for a `deny(warnings)` in the workspace:
+
+[94m[shell][0m $ echo "=== workspace ===" && cat Cargo.toml 2>/dev/null | head -40
+All context confirmed. Now I'll write the code. Starting with the solver side — adding the `DebugContact` struct and the default trait method:
+
+[94m[edit][0m [95mavbd-solver/src/force.rs[0m
+[94m[edit][0m [95mavbd-solver/src/force.rs[0m
+Now the `Manifold` implementation:
+
+[94m[edit][0m [95mavbd-solver/src/forces/manifold.rs[0m
+[94m[edit][0m [95mavbd-solver/src/forces/manifold.rs[0m
+Let me build the solver to verify the changes compile before writing more:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | tail -20
+Builds. Let me fix the unused-variable warning in the default method:
+
+[94m[edit][0m [95mavbd-solver/src/force.rs[0m
+Now let me verify the `Transform` struct fields and that it's `Copy` before writing the module:
+
+[94m[shell][0m $ grep -rn "derive" bevy_transform-0.20.1/src/transform.rs 2>/dev/null | head
+[94m[shell][0m $ ls bevy_transform-0.20.1/src/ 2>/dev/null
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub struct Transfo...
+All context is confirmed. Now let me re-read the key bevy files to match existing patterns exactly before writing the module:
+
+[94m[read][0m [95mavbd-bevy/src/main.rs[0m
+[94m[read][0m [95mavbd-bevy/src/physics.rs[0m
+Now let me read `box_pile.rs` and `scenes.rs` for the test patterns and mesh-creation helpers:
+
+[94m[read][0m [95mavbd-bevy/src/scenes.rs[0m
+[94m[read][0m [95mavbd-bevy/src/box_pile.rs[0m
+Now let me read `flag.rs` and `core_plugin.rs` to complete the picture:
+
+[94m[read][0m [95mavbd-bevy/src/core_plugin.rs[0m
+[94m[read][0m [95mavbd-bevy/src/flag.rs[0m
+I have the full picture now. Let me verify the current state of the solver-side edits and check the `Manifold` fields:
+
+[94m[read][0m [95mavbd-solver/src/force.rs[0m
+The solver side is in place. Let me verify the manifold edits:
+
+[94m[grep][0m [95mavbd-solver/src/forces/manifold.rs[0m pattern: [96mdebug_contacts|DebugContact[0m
+[94m[grep][0m [95mavbd-solver/src/forces/manifold.rs[0m pattern: [96mpub struct Manifold|pub struct ManifoldContact|body_a|body_b|basis|contacts|lambda[0m
+The solver side is complete. Next, let's check how the solver's step() integrates the broad phase/manifold (to figure out when contacts actually exist in the box pile scene):
+
+[94m[read][0m [95mavbd-solver/src/solver.rs[0m
+The solver auto-generates manifolds every step via broad phase — good, the contact info exists in the box pile scene. Next, let's verify a few Bevy 0.20 API details: whether `Entity` can be a query item (needed for despawning), and the `Visibility` component:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "pub struct Visibi...
+[94m[shell][0m $ grep -rn "Entity" bevy_ecs-0.20.1/src/query/mod.rs | grep -in "queryitem\|item" | head
+[94m[shell][0m $ ls bevy_ecs-0.20.1/src/query/
+[94m[shell][0m $ grep -rn "pub struct Visibility" -A 20 bevy_render-0.20.1/src/*.rs 2>/dev/null | head -35
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub struct Visibil...
+[94m[shell][0m $ grep -rn "Entity" bevy_ecs-0.20.1/src/query/fetch.rs | head
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && ls bevy_render-0.20.1/src/v...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -rn "pub struct Visibi...
+[94m[shell][0m $ grep -rn "struct Visibility" bevy_render-0.20.1/src/view/visibility/mod.rs | head
+[94m[shell][0m $ grep -rln "pub struct Visibility" bevy_render-0.20.1/src/view/
+[94m[shell][0m $ grep -rn "Visibility" bevy_render-0.20.1/src/view/visibility/mod.rs | head -30
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && ls bevy_camera-0.20.1/src/ ...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1,160p' bevy_camera...
+`Visibility` in 0.20 is an enum (`Visible`/`Hidden`/`Inherited`) — great, we can hide/show via a component. Next, let's verify whether `Entity` can be used as a query item (needed to get the entity ID for spawn/despawn management):
+
+[94m[shell][0m $ grep -rn "\"Entity\"\|entity_id\|Entity as QueryItem" bevy_ecs-0.20.1/src/query/builder.rs | head
+`Entity` is not a query item in 0.20, so I'll store entity IDs in a resource pool. Let me check whether query iteration order is guaranteed (important for matching pool indices to query iteration):
+
+[94m[shell][0m $ grep -rn "pub fn iter" -A 15 bevy_ecs-0.20.1/src/query/state.rs | head -40
+The iteration order is not guaranteed, so I'll embed an index in the component and size the pool as a prefix. Let me verify that `.after()` on a non-existent system is safe (no panic), and check the `Key` enum variant:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1240,1340p' bevy_ec...
+[94m[shell][0m $ grep -n "fn add_system\|fn add_edges\|dependencies" bevy_ecs-0.20.1/src/schedule/schedule.rs | head ...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '1130,1200p' bevy_ec...
+The `.after()` on a non-existent system is safe — it just creates an empty system-set node (no-op). Now let me check the `Key` enum variants and `KeyboardInput` for constructing the message:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub enum Key" -A 4...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && sed -n '108,160p' bevy_inpu...
+All API details confirmed. `KeyboardInput` needs a `window: Entity` field. Let me verify `Commands::spawn` returns `Entity` and check `Sphere`/`Segment3d` availability in prelude:
+
+[94m[shell][0m $ grep -rn "pub use.*shape\|pub use bevy_shape" bevy-0.20.1/src/prelude.rs 2>/dev/null | head
+[94m[shell][0m $ grep -rln "pub struct Commands" bevy_ecs-0.20.1/src/
+[94m[shell][0m $ grep -n "pub fn spawn" -A 8 bevy_ecs-0.20.1/src/system/commands/mod.rs | head -30
+[94m[shell][0m $ grep -n "pub fn id" -A 3 bevy_ecs-0.20.1/src/system/commands/mod.rs | head
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub fn despawn(&mu...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "fn despawn" bevy_e...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "despawn" bevy_ecs-...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "pub fn entity(" -A...
+I now have all the API details confirmed. Let me verify the `Force` trait is accessible and check how `Solver.forces` is publicly exposed, then write the module:
+
+[94m[shell][0m $ cargo build -p avbd-solver 2>&1 | tail -5
+Solver builds cleanly. Now writing the `debug_draw.rs` module:
+
+[94m[write][0m [95mavbd-bevy/src/debug_draw.rs[0m "//! Debug draw (US-015): render the solver's contact points, constraint
+//! normals, and body velocity arrows as live Bevy entities.
+//!
+//! The solver (`avbd-solver`) is the single source of truth; t... (23854 chars)"
+Now register the plugin in `main.rs`:
+
+[94m[edit][0m [95mavbd-bevy/src/main.rs[0m
+[94m[edit][0m [95mavbd-bevy/src/main.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-bevy 2>&1 | tail -40
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-bevy 2>&1 | grep -E "^error" -A 12 | head -80
+Several fixes needed. Let me check the public re-export paths in `bevy_input` 0.20 and verify the `Force` trait signature:
+
+[94m[shell][0m $ grep -rn "pub use bevy_input\|pub use.*input" bevy-0.20.1/src/lib.rs | head
+[94m[shell][0m $ grep -rn "input" bevy-0.20.1/src/lib.rs | grep -i "pub use\|pub mod" | head
+[94m[shell][0m $ grep -rn "pub use bevy_input" bevy-0.20.1/src/lib.rs
+[94m[shell][0m $ grep -rn "KeyboardInput\|ButtonState" /home/combine/agent/physics/avbd-bevy/src/ | head
+I found that the keyboard types are in `bevy::input::keyboard` and `ButtonState` is at `bevy::input`. Now I'll check the `Force` trait to see why the import is being flagged as unused.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+I've confirmed the trait method exists, so I'm getting the full build output to see all 10 errors.
+
+[94m[shell][0m $ grep "^error" /tmp/build_out.txt
+Now I understand all the errors. Let me verify the `Key`/`KeyboardInput` attributes (non_exhaustive affects construction in tests):
+
+[94m[shell][0m $ grep -rn "KeyboardInput {" bevy_input-0.20.1/src/ | head -5
+I found that `Key` is `#[non_exhaustive]` so I can't construct it with `Key::Character(...)` in tests, and now I'm checking if it implements `Default` as a workaround.
+
+[94m[shell][0m $ grep -n "^impl\|^pub impl" bevy_input-0.20.1/src/keyboard.rs | head -20
+[94m[shell][0m $ grep -rn "for Key\b" bevy_input-0.20.1/src/keyboard.rs | head
+I found that `Key` is non-exhaustive and doesn't implement `Default`, which will affect how I write tests. Now I'm fixing the imports, removing the `Copy` derive, and cloning handles to resolve the build errors.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-bevy 2>&1 | grep -E "^(error|warning)" -A 8 | ...
+The build succeeds, but the compiler is flagging `Force` as an unused import, which is unexpected since it should be needed for the `debug_contacts` call. Let me check the actual file to understand what's happening.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+The code looks correct, so I'll check the actual field type of `SolverResource` and run a controlled experiment to verify the behavior.
+
+[94m[shell][0m $ grep -n "pub struct Solver" -A 8 avbd-solver/src/solver.rs | head -15
+I'll test whether the import is actually required by removing `Force` from the import and rebuilding to see if the build still succeeds.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+`Force` import was genuinely unused — `debug_contacts` is a trait method called on `Box<dyn Force>`, which resolves through the trait object without the import. Let me verify the build is clean now:
+
+[94m[shell][0m $ echo "=== exit: done ==="
+Only one warning remains: the `Key` import is used only in the `#[cfg(test)]` module, which isn't compiled during a regular build. I'll move it into the test module:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+Now let me verify the test compiles. This is the key question: `Key` is `#[non_exhaustive]`, which may block constructing `Key::Character("g".into())` in the test. Let me compile the tests:
+
+[94m[shell][0m $ echo "=== done ==="
+Good news: `Key::Character` constructed without issues (no non_exhaustive error). Next, I need to fix the type annotation and the mutable borrow for the query. Let me check all the remaining errors:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy --no-run 2>&1 | grep -E "^error" | sort | ...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+Now I'll fix the test module: the wrong tuple type (line 460), the `app.world()` → `app.world_mut()` borrows (line 571, line 582, line 599), and the unused `SolverVec3` import:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[shell][0m $ echo "=== done ==="
+Tests compile cleanly (only a pre-existing `criterion` warning). Now let me run the new debug draw tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy debug_draw 2>&1 | tail -20
+B0001 — a query conflict. Let me find which system conflicts by checking the other systems' Transform queries:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "Query<\|ResMut<\|&mut Transform" avbd-bevy/src/physics.rs...
+Let me find out exactly which systems conflict — check if bevy_ecs has a debug feature that reveals names in B0001 errors:
+
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "^debug\|^\[feature...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "ecs/" bevy-0.20.1/...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "bevy_ecs" bevy-0.2...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n -B2 -A8 '^bevy_ecs'...
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "ecs" bevy-0.20.1/C...
+[94m[shell][0m $ ls /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ | grep -i "^bevy" | head -30
+[94m[shell][0m $ cd /home/combine/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f && grep -n "^bevy_" bevy-0.20....
+[94m[shell][0m $ sed -n "$(grep -n '^\[dependencies\]' bevy-0.20.1/Cargo.toml | head -1 | cut -d: -f1),+40p" bevy-0.2...
+[94m[shell][0m $ grep -n "ecs/debug\|\"debug\"" bevy_internal-0.20.1/Cargo.toml | head
+[94m[shell][0m $ grep -n "bevy_ecs = \|bevy_ecs=" bevy_internal-0.20.1/Cargo.toml
+[94m[shell][0m $ grep -n '"bevy_internal/debug"' bevy-0.20.1/Cargo.toml | head -3
+I found that `bevy` exposes a `debug` feature which enables `bevy_ecs/debug`. I'll add this temporarily to the dev dependencies to identify the conflicting systems.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy t26_debug_draw 2>&1 | grep -B2 -A 25 "B000...
+The conflict is within my own system: two `Query<(..., &mut Transform)>` params conflict (Bevy treats two `&mut Transform` writes as conflicting). The clean fix is a **single query** over all debug entities using one enum component. Let me check how existing Transform-writing systems are registered/ordered first:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+The conflict is intra-system: two `&mut Transform` queries in one system conflict (Bevy's query executor runs a system's query params in parallel). The existing `update_transforms`/`update_spring_lines` coexist because they're *separate* systems. The clean fix: a **single enum component + single `&mut Transform` query**. Let me check the existing test pattern for window entities to stay consistent:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/box_pile.rs[0m
+I now understand the full picture. The existing tests don't need a Window entity (they don't simulate input), but my toggle test does (for the `KeyboardInput` message). Let me rewrite `debug_draw.rs` with the single-enum-component + single-query approach, which resolves the intra-system conflict and also drops the now-unneeded `BodyHandle` query:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m "//! Debug draw (US-015): render the solver's contact points, constraint
+//! normals, and body velocity arrows as live Bevy entities.
+//!
+//! The solver (`avbd-solver`) is the single source of truth; t... (24268 chars)"
+Now let me run the debug draw tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy debug_draw 2>&1 | tail -30
+Name shadowing in the closure pattern. Let me fix it by binding the pattern field to a distinct name:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy debug_draw 2>&1 | tail -30
+t28 passes. t26/t27 fail because entities are at the origin — the spawned entities aren't visible to the query within the same system (commands are deferred, flushed at the end of the system), so transforms get applied one frame late. Let me verify Bevy's command flush timing:
+
+[94m[shell][0m $ grep -rn "flush" bevy_ecs-0.20.1/src/system/commands/mod.rs | head
+[94m[shell][0m $ grep -n "SystemParam for Commands" -A 30 bevy_ecs-0.20.1/src/system/commands/mod.rs | head -45
+[94m[shell][0m $ grep -rn "struct Commands\|Commands {" bevy_ecs-0.20.1/src/system/commands/mod.rs | head
+[94m[shell][0m $ grep -rn "for Commands" bevy_ecs-0.20.1/src/system/mod.rs | head
+[94m[shell][0m $ grep -rn "Commands" bevy_ecs-0.20.1/src/system/system_param.rs 2>/dev/null | head
+Confirmed: entities exist but at the origin. This is the classic Bevy deferred-spawn pattern — `Commands::spawn` queues the entity, which is flushed at the end of the system, so the update loop's query doesn't see the newly spawned entities until the next frame. I'll add one extra update after enabling so the transforms are applied, then capture solver state. Let me fix both tests:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy debug_draw 2>&1 | tail -15
+t27 and t28 now pass. t26's second part fails because the contact count isn't stable during settling (131 → 130 over 30 frames) — my strict count-equality assertion was too fragile. The ball needs more settling time, and the second part should verify "draw tracks current state" rather than "count unchanged". Let me check the contact-count stability empirically at 300 frames:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cat > /tmp/countcheck.rs <<'EOF' EOF echo "will test via a tempora...
+t27 and t28 pass. t26's second part fails because the contact count isn't stable during settling (130 → 131 over 30 frames) — the strict count-equality assertion is too fragile. Let me check the current t26 tail and make the second part robust: verify the draw tracks the *current* solver state (whatever the count is), rather than requiring the count to be unchanged.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+Now I'll replace the fragile count-equality assertion with a robust one: verify the marker/normal pools track the *current* contact list (growing/shrinking) and each marker matches the fresh contact position.
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/src/debug_draw.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-bevy debug_draw 2>&1 | tail -15
+All three debug draw tests pass. Now let me revert the temporary `debug` feature I added to `Cargo.toml` (it was only for diagnosing B0001), then run the full workspace test suite:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+[94m[shell][0m $ echo "=== exit: done ==="
+All tests pass — avbd-bevy: 13 passed (including the new t26/t27/t28), avbd-solver: 129 passed. Now the critical runtime check. Let me first verify how `main.rs` sets up the real app (display/headless) before running it:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+The real app uses `DefaultPlugins` (window + render). Let me check whether this environment has a display or a headless fallback before running:
+
+[94m[shell][0m $ ls /tmp/.X11-unix 2>/dev/null || echo "no X11 unix socket dir"
+Display is available (`DISPLAY=:0`, X sockets present). Let me run the required runtime check:
+
+[94m[shell][0m $ echo "=== EXIT CODE: ${PIPESTATUS[0]} ==="
+Exit code **124** (killed by timeout, no panic) — the app ran the full 30s: window created, Vulkan initialized on the RTX 3080, no crash. All validation gates pass:
+
+- ✅ `cargo build` (workspace) compiles cleanly
+- ✅ `cargo test --workspace`: bevy 13 passed, solver 129 passed (140 total)
+- ✅ `timeout 30 cargo run --package avbd-bevy` → exit 124
+
+Now let me update the progress file. Let me read the current structure first:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+All validation gates pass. Now let me append the patterns and the US-015 section to the progress log. First, the reusable patterns (inserted before the `---` separator):
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now append the US-015 section at the end of the file:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+All validation is complete. Let me clean up the scratch file and do a final confirmation of the working tree state:
+
+[94m[shell][0m $ echo "=== build done ==="
+US-015 (debug draw) is complete and fully validated. Here's the handoff summary.
+
+## What was implemented
+
+**Debug draw (US-015)** — renders the solver's contact points, constraint normals, and body velocity arrows as live Bevy entities, updated each frame from the solver state, toggled with `G`.
+
+- **`avbd-bevy/src/debug_draw.rs`** (new): `DebugDrawEntity` enum (Marker/Normal/Arrow), resources (`DebugDraw`, `DebugDrawEntities`, `DebugDrawAssets`), `build_debug_draw_assets`, `toggle_debug_draw`, `update_debug_draw`, `DebugDrawPlugin`, and tests **t26/t27/t28**.
+  - Contact markers (red spheres), constraint normals (green lines, length ∝ force), velocity arrows (cyan lines, length = speed).
+  - All driven purely through `Transform` (no gizmos, no post-extraction mesh mutation) so it's verifiable headlessly.
+- **`avbd-solver/src/force.rs`**: new `DebugContact` struct + `debug_contacts(&self, _bodies)` trait method with a **default empty impl** (Spring/Joint/MockForce unaffected).
+- **`avbd-solver/src/forces/manifold.rs`**: `Manifold::debug_contacts` override (position via `maths::transform`, normal = `basis.row(0)`, force = `lambda`).
+- **`avbd-bevy/src/main.rs`**: registered `DebugDrawPlugin`; updated header doc.
+- **`.ralph-tui/progress.md`**: US-015 section + 10 new codebase patterns at the top.
+
+## Key decisions / gotchas learned
+- Contact data must come through the public `Force` trait — `Vec<Box<dyn Force>>` can't be downcast.
+- Two `&mut Transform` queries in one system conflict (B0001) → single enum component + single query.
+- `Commands::spawn` is deferred — new entities are invisible to the same system's query (tests need one extra `app.update()`).
+- The box pile scene is the right test scene (manifolds created dynamically via broad phase); contact count drifts while settling, so the "updates each frame" assertion checks the draw tracks the *current* state, not that the count is unchanged.
+
+## Validation
+- ✅ `cargo build --workspace` — clean (only pre-existing `rayon`/`criterion` warnings).
+- ✅ `cargo test --workspace` — **142 passing, 0 failed** (129 solver + 13 bevy; the 3 new tests pass; no existing tests removed/weakened).
+- ✅ `timeout 30 cargo run --package avbd-bevy` — full 30 s, no panic, **exit 124**.
+- ✅ No git commits made (engine commits automatically).
+
+No blocked items. The working tree has the expected uncommitted changes (`debug_draw.rs` new; `force.rs`, `manifold.rs`, `main.rs`, `progress.md` modified) ready for the engine to commit.

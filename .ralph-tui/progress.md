@@ -28,6 +28,18 @@ after each iteration and it's included in prompts for context.
 - **Headless input-event tests (Bevy 0.20)** — `MinimalPlugins` does not register input messages; register them yourself with `app.add_message::<CursorMoved>()` / `app.add_message::<MouseButtonInput>()` (idempotent — the real app's WindowPlugin/InputPlugin register the same), spawn a `Window::default()` entity for the resolution, and inject events with `world.write_message(...)`.
 - **Camera aim with `Quat::from_rotation_arc` (Bevy 0.20)** — `from_rotation_arc(from, to)` rotates `from` → `to`, so `Quat::from_rotation_arc(Vec3::Z, -look)` makes a camera (which looks along local −Z) point at the target.
 - **Drag velocity must be re-applied every frame (BDF1)** — the solver overwrites `body.velocity` at the end of each step (BDF1), so any external velocity driving (e.g. drag: `velocity = (target − position) * K`) must be re-applied each frame, ordered after `step_physics` and before `update_transforms` (which copies solver state into transforms).
+- **Hard constraints are infinite-stiffness `Joint`s (`avbd-bevy/src/flag.rs`)** — `Joint::new(&bodies, Some(a), b, r_a, r_b, f32::INFINITY, stiffness_ang, f32::INFINITY)`: `stiffness_lin = infinity` pins the relative position (hard ball joint, used to attach cloth nodes to the pole); `stiffness_ang = 0.0` gives free rotation; a large `stiffness_ang` makes the joint resist bending (used between pole segments). The angular penalty starts at `PENALTY_MIN` (1.0) after the clamp in `initialize()` and ramps by `|C|·beta_ang` per Gauss-Seidel iteration, capping at `stiffness_ang` — so the *effective* angular stiffness is the cap, and the iteration count determines how fast it is reached within a step. `r_a`/`r_b` are in each body's local frame (e.g. pin a cloth node at height `y` to segment `seg = y.round()` with `r_a = (left_x, y − seg, 0)`).
+- **Per-scene gravity tuning** — `Solver::gravity` is a public scalar (default −10, applied along Y in this Y-up port) and can be set per scene (e.g. `solver.gravity = -5.0` for the flag) to tune how heavily the cloth sags without touching solver code.
+- **Periodic wind is a velocity kick re-applied each frame** — since BDF1 overwrites velocity at the end of each step, wind must be re-applied every frame after `step_physics` (like drag): `velocity += wind * dt` (a kick, not a force), with `wind = base + gust * sin(2π·steps·dt/T)` computed from `solver.steps * solver.dt` so it is deterministic and frame-rate independent. A +X wind along the flag's length creates spring tension that holds the cloth taut (the classic flag look); a perpendicular (+Z) wind billows the cloth out of plane, which loads the pinned edge and bends the pole.
+- **Entity-driven debug draw, not gizmos (`avbd-bevy/src/debug_draw.rs`)** — `GizmoStorage` fields are `pub(crate)`, so gizmo contents can't be inspected or asserted from tests; mesh attributes can't be mutated after extraction (`MESH_EXTRACTED_ERROR`). Drive every debug visual purely through the entity's `Transform` (translation for position, rotation + scale for direction/length), reusing the existing unit-segment-mesh + scale/rotation pattern from `update_spring_lines`. This keeps the draw verifiable in headless tests and consistent with the rest of the crate.
+- **Expose per-force debug data through the `Force` trait (`avbd-solver/src/force.rs`)** — `Solver::forces` is `Vec<Box<dyn Force>>` and cannot be downcast (no `Box<dyn Force + Any>`), so the only way for the app to read contact data generically is a public trait method. Add `debug_contacts(&self, _bodies) -> Vec<DebugContact>` with a **default implementation returning an empty vec** so existing implementors (Spring, Joint, MockForce) are unaffected; only `Manifold` overrides it. `DebugContact` fields are in solver space (glam 0.34): `position` = `maths::transform(body_a.position, body_a.orientation, contact.r_a)`, `normal` = `basis.row(0)` (points B→A), `force` = `contact.lambda` (the clamped world-space force).
+- **One enum component + one `&mut Transform` query avoids B0001 (Bevy 0.20)** — two `Query<(..., &mut Transform)>` params in the *same* system conflict (Bevy treats two `&mut Transform` writes as conflicting, B0001). Give every debug entity a single enum component (`DebugDrawEntity::Marker { index }` / `Normal { index }` / `Arrow { solver_id }`) and update them all with one `Query<(&DebugDrawEntity, &mut Transform)>` in a single loop. `Commands::get_mut` does not exist in 0.20 — use `Query` params.
+- **`Commands::spawn` is deferred — new entities are invisible within the same system** — spawns/destroys are queued and flushed at the end of the system, so the system's own `Query` does not see entities it just spawned (their transforms stay at the origin). In tests, run one extra `app.update()` after enabling the draw so the update loop sees the spawned entities and applies their transforms before asserting.
+- **Entity pools are prefixes with embedded indices (grow/trim from the back)** — because query iteration order is not guaranteed, embed the index in each component (not in the position in the pool) and keep the pool as a prefix of the current contact/body list: spawn with the next index when it grows, despawn the last element when it shrinks. The extra (back) entities are always the ones to remove, and the index always maps to the current frame's list.
+- **Use the box pile scene to verify contact-driven draw (`avbd-bevy/src/box_pile.rs`)** — the box pile builds the solver with *empty* forces, so the solver's `step()` creates `Manifold` forces dynamically via broad phase; after the ball settles (~150–300 frames at 1/60 s) real contact manifolds exist. The flag scene has only joints/springs (no contacts), so it cannot exercise contact draw.
+- **Contact count is not stable while settling — assert tracking, not equality** — a ball resting on a pile jitters, so the contact count drifts between frames (e.g. 130 → 131 over 30 frames). The "draw updates each frame" assertion should check that the marker/normal pool count equals the *current* contact count and that each marker sits at its *current* contact point, rather than asserting the count is unchanged from an earlier frame.
+- **Velocity-driven visuals must update after `step_physics` (BDF1)** — the solver overwrites `velocity` at the end of each step, so velocity arrows (and any velocity-based visual) must run after `step_physics`. The update system is ordered `update_debug_draw.after(step_physics).after(toggle_debug_draw)`.
+- **Bevy 0.20 gotchas (debug draw)** — `KeyboardInput` is **not** in `bevy::prelude`; import `bevy::input::keyboard::{KeyboardInput, Key, KeyCode}` and `bevy::input::ButtonState` (`KeyCode` *is* in the prelude). `Key` is `#[non_exhaustive]` but `Key::Character("g".into())` still constructs. `Handle` is not `Copy`, so a resource holding handles must not derive `Copy` — clone handles when reading from `Res`. `World::spawn` returns `EntityWorldMut` (call `.id()`).
 
 ---
 
@@ -272,5 +284,79 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 129 solver + 8 bevy = 137 passing, 0 failed (baseline was 135; t21 and t22 both pass).
+- `timeout 30 cargo run --package avbd-bevy`: ran the full 30 s without panicking, exit code 124 (timeout).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-013
+
+### What was implemented
+- New `avbd-bevy/src/flag.rs` — the flag scene (paper Fig. 5), now the app's live scene:
+  - **Pole**: 20 rigid-body segments (0.4×1.0×0.4, density 1.0) stacked at (0, i, 0), joined by ball joints with infinite linear stiffness plus angular stiffness 20000 that resists bending (the paper's "angular springs that resist bending").
+  - **Cloth**: 10×6 grid of point-mass nodes (size 0.25, density 0.25) at 0.4 spacing, connected by springs (stiffness 2000, rest length 0.4), attached along its entire left edge to the pole with one hard-constraint joint per left-edge node (infinite linear stiffness, zero angular) — each node pinned to the pole segment whose center is nearest its height. A scaled-down version of the paper's 1,500-vertex cloth: the dense 60-node net with a full-edge pin holds its shape where a 2-corner-pinned net would drape and fold.
+  - **Wind**: periodic +X velocity kick applied to every cloth node each frame (base 0.15, gust 0.10, period 2 s, computed from `solver.steps * solver.dt` so it is deterministic and frame-rate independent), applied after `step_physics` because BDF1 overwrites velocity.
+  - `build_flag_solver() -> (Solver, Vec<Vec3>)` builds the solver and returns each body's initial position (Bevy glam), so the scene spawns meshes in lockstep with the solver's body list; `build_flag(world)` spawns one mesh per body and one line per spring/joint, registers the `SolverResource`.
+  - `FlagPlugin`: Startup (scene build + camera frame); Update: `step_physics` → `apply_wind` → `update_transforms` → `update_spring_lines` → `update_joint_lines`.
+- `main.rs`: registered `FlagPlugin` as the live scene; `mod box_pile` and `mod pendulum` marked `#[allow(dead_code)]` (reference scenes).
+- Headless tests:
+  - `t24_flag_headless_attached_and_flutters` — 600 steps (10 s) against the solver directly: every body's position/velocity/orientation finite, fixed base immovable, all 6 left-edge attachments hold within 0.1 of their actual world attachment points, max cloth spring deviation < 0.3 (measured ~0.02), free corner displacement > 0.2 (flutter).
+  - `t25_flag_bevy_scene_builds_and_syncs` — builds the scene in a headless Bevy app with manual time (1/60 s): 21 body entities, 54 spring lines, 26 joint lines (one per solver force of each kind); after 5 steps, every body entity's transform mirrors the solver state (translation within 1e-6).
+
+### Files changed
+- `avbd-bevy/src/flag.rs` — **new**: scene builder (`build_flag_solver`, `build_flag`), wind (`apply_wind_to_solver`), camera framing, `FlagPlugin`, tests t24/t25.
+- `avbd-bevy/src/main.rs` — `mod flag;`, `FlagPlugin` in `main()`, `#[allow(dead_code)]` on `mod box_pile;`, updated header comment.
+- `.ralph-tui/progress.md` — this section + 4 new codebase patterns.
+
+### Learnings
+- **The C++ reference has no flag scene** — `scenes.h` only has Empty, Ground, Friction, Pyramid, Rope, Heavy Rope, Spring, Spring Ratio, Stack, Stack Ratio, Soft Body, Bridge, Breakable; the scene was designed from paper Fig. 5 (flag = mass-spring cloth attached to the pole via hard constraints; pole = 20 segments joined by ball joints + angular springs).
+- **Pole bending is driven by the cloth's sag/fold, not the wind directly** — a floppy cloth sags and folds under gravity, which loads the pinned edge and bends the pole (with 2-corner pinning the pole bent ~1.3 units and oscillated; with a soft net the free corner dropped ~3 units below the attach height). The fix required three levers together: stiffer cloth springs (k: 400 → 2000), lighter cloth (density 0.5 → 0.25), and higher angular stiffness (5000 → 20000). With all three, the pole's bend becomes a bounded oscillation (~0.24 amplitude) that recovers each wind cycle.
+- **Wind direction matters** — +Z wind (perpendicular to the cloth plane) makes the cloth billow out of plane, which loads the pinned edge and grows a torque on the pole; +X wind (along the flag's length) creates spring tension that holds the cloth taut and flat (the classic flag look) while the out-of-plane billow still emerges from the net dynamics.
+- **The effective angular stiffness of a joint is the clamp value** — the angular penalty starts at `PENALTY_MIN` (1.0) after the clamp in `initialize()` and ramps by `|C|·beta_ang` per Gauss-Seidel iteration, capping at `stiffness_ang`; it saturates early in each step, so the iteration count (500) determines how fast the cap is reached, and the cap itself is what the pole actually feels.
+- **`Solver::gravity` is a public per-scene knob** (default −10, applied along Y) — the flag uses −5 to cut the cloth's sag without touching solver code.
+- **Pinning a grid edge to a segmented pole**: choose the segment by nearest height (`seg = y.round()`), and express `r_a` in the segment's local frame (`(left_x, y − seg, 0)`); `r_b = 0` on the cloth node.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 129 solver + 10 bevy = 139 passing, 0 failed (baseline was 129 + 8 = 137; t24 and t25 both pass; t05's nested `cargo test --workspace -- --skip t05_` child run also passed, exit code 0).
+- `timeout 30 cargo run --package avbd-bevy`: ran the full 30 s without panicking or errors in the log, exit code 124 (timeout).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-015
+
+### What was implemented
+- New `avbd-bevy/src/debug_draw.rs` — the debug draw (US-015): renders the solver's contact points, constraint normals, and body velocity arrows as live Bevy entities, updated each frame from the solver state, toggled with the `G` key.
+  - **Contact markers** — a small sphere (radius 0.05) at each contact point, positioned by the entity's `Transform`.
+  - **Constraint normals** — a unit line segment at each contact point, oriented along the contact normal (`Quat::from_rotation_arc(Vec3::Y, normal)`), with length encoding the contact force magnitude (`0.25 + |F|·0.05`, clamped to 1.0).
+  - **Velocity arrows** — a unit line segment per body, from the body's center along its velocity (length = velocity magnitude, minimum stub 1e-4 so a zero-velocity body renders a tiny stub instead of a degenerate transform).
+  - All three layers share a single `DebugDrawEntity` enum component so one `Query<(&DebugDrawEntity, &mut Transform)>` updates every debug entity in a single pass (avoids the B0001 intra-system `&mut Transform` conflict).
+  - **Toggle**: `toggle_debug_draw` reads `KeyboardInput` messages; `G` pressed flips the `DebugDraw.enabled` resource. When disabled, all debug entities are despawned; when enabled, the entity pools are rebuilt to match the current solver state. The draw system runs after `step_physics` and `toggle_debug_draw`.
+  - **Assets** (`build_debug_draw_assets`, Startup): a marker sphere mesh, a unit segment mesh (with a fixed normal attribute so the PBR pipeline doesn't produce NaN lighting), and three standard materials (red markers, green normals, cyan arrows), stored in a `DebugDrawAssets` resource.
+  - **Entity pools** (`DebugDrawEntities` resource): `markers`/`normals`/`arrows` are `Vec<Entity>` kept as prefixes of the current contact/body list — grown (spawn with the next index) and trimmed (despawn the last element) each frame to track the live solver state.
+- Exposed contact debug data through the public `Force` trait so the app can read it from the `Vec<Box<dyn Force>>`:
+  - `avbd-solver/src/force.rs` — new `DebugContact` struct (solver-space `position`, `normal`, `force`) and `debug_contacts(&self, _bodies) -> Vec<DebugContact>` with a **default empty implementation** (Spring, Joint, MockForce unaffected).
+  - `avbd-solver/src/forces/manifold.rs` — `Manifold::debug_contacts` override: `position = maths::transform(body_a.position, body_a.orientation, contact.r_a)`, `normal = basis.row(0)` (B→A), `force = contact.lambda`.
+- `main.rs`: `mod debug_draw;` and `DebugDrawPlugin` registered in `main()`; updated the header doc comment.
+- Three headless tests (using the box pile scene, which creates manifolds via broad phase):
+  - `t26_debug_draw_markers_and_normals_match_contacts` — after the ball settles, one marker and one normal per contact; each marker sits at its contact point, each normal is oriented along the contact normal with length encoding the force; after more frames the pools track the *current* contact count and each marker matches the fresh contact point.
+  - `t27_debug_draw_velocity_arrows_match_bodies` — one arrow per body; each arrow starts at the body's center, points along its velocity, and has length = velocity magnitude (or the minimum stub if at rest).
+  - `t28_debug_draw_toggle_hides_and_shows` — disabled by default (no debug entities); `G` enables (markers/normals/arrows spawn); a second `G` despawns all.
+
+### Files changed
+- `avbd-bevy/src/debug_draw.rs` — **new**: `DebugDrawEntity` enum, `DebugDraw`/`DebugDrawEntities`/`DebugDrawAssets` resources, `build_debug_draw_assets`, `toggle_debug_draw`, `update_debug_draw`, `DebugDrawPlugin`, tests t26/t27/t28.
+- `avbd-solver/src/force.rs` — `DebugContact` struct + `debug_contacts` default trait method.
+- `avbd-solver/src/forces/manifold.rs` — `Manifold::debug_contacts` override.
+- `avbd-bevy/src/main.rs` — `mod debug_draw;`, `DebugDrawPlugin` in `main()`, updated header comment.
+- `.ralph-tui/progress.md` — this section + 10 new codebase patterns.
+
+### Learnings
+- **The solver's contact data is not reachable by downcasting** — `Vec<Box<dyn Force>>` cannot be downcast (no `Box<dyn Force + Any>`), so contact debug data must be exposed through the public `Force` trait with a default-empty `debug_contacts` so existing implementors are unaffected. This is the established pattern for inspecting force state from the app.
+- **Two `&mut Transform` queries in one system conflict (B0001)** — the fix is a single enum component + a single `Query<(&DebugDrawEntity, &mut Transform)>`, not two separate queries (and not `Commands::get_mut`, which doesn't exist in 0.20).
+- **Deferred spawns are invisible to the same system's query** — `Commands::spawn`/`despawn` are flushed at the end of the system, so the newly spawned entities aren't seen by the system's own query (their transforms stay at the origin). Tests need one extra `app.update()` after enabling the draw.
+- **The box pile scene is the right test scene for contact draw** — it builds the solver with empty forces, so the solver creates `Manifold` forces dynamically via broad phase; after the ball settles (~150–300 frames) real contacts exist. The flag scene has only joints/springs (no contacts).
+- **Contact count drifts while settling** — a resting ball jitters, so the contact count changes between frames (130 → 131 over 30 frames). Assert that the draw tracks the *current* state (pool count == current contact count, each marker at its current point), not that the count is unchanged.
+- **`KeyboardInput` is not in `bevy::prelude`** — import `bevy::input::keyboard::{KeyboardInput, Key, KeyCode}` and `bevy::input::ButtonState`; `KeyCode` is in the prelude. `Key` is `#[non_exhaustive]` but `Key::Character("g".into())` constructs fine.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 129 solver + 13 bevy = 142 passing, 0 failed (baseline was 129 + 10 = 139; the 3 new tests t26/t27/t28 all pass).
 - `timeout 30 cargo run --package avbd-bevy`: ran the full 30 s without panicking, exit code 124 (timeout).
 - No git commits made (engine commits automatically).

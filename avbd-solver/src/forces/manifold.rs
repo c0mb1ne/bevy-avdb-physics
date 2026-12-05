@@ -44,7 +44,7 @@
 
 use crate::body::RigidBody;
 use crate::collision::collide;
-use crate::force::{Force, SolverParams};
+use crate::force::{DebugContact, Force, SolverParams};
 use crate::maths::{self, Mat3, Quat, Vec3};
 
 /// Minimum penalty parameter — C++ `PENALTY_MIN` (solver.h).
@@ -350,6 +350,30 @@ impl Force for Manifold {
                 contact.stick = Vec3::new(c.y, c.z, 0.0).length() < STICK_THRESH;
             }
         }
+    }
+
+    fn debug_contacts(&self, bodies: &[RigidBody]) -> Vec<DebugContact> {
+        let body_a = &bodies[self.body_a];
+        // The basis normal is the first row (pointing from body B to body A).
+        let normal = self.basis.row(0);
+        self.contacts
+            .iter()
+            .map(|contact| {
+                // World-space contact point: body A's position rotated by its
+                // orientation and offset by the local contact offset (the same
+                // transform used in `initialize` to compute C0).
+                let position = maths::transform(
+                    body_a.position,
+                    body_a.orientation,
+                    contact.r_a,
+                );
+                DebugContact {
+                    position,
+                    normal,
+                    force: contact.lambda,
+                }
+            })
+            .collect()
     }
 }
 
