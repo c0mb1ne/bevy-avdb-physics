@@ -6,6 +6,7 @@
 //! Planned modules (see PLAN.md for the port map):
 //! - `maths` — glam-based linear algebra helpers + coupled 6x6 LDL^T solve
 //! - `body` — `RigidBody` (6-DOF: position, orientation, velocities, mass, inertia)
+//! - `coloring` — greedy vertex coloring of the body graph (parallel-primal groundwork)
 //! - `force` — `Force` trait (`initialize`, `update_primal`, `update_dual`)
 //! - `forces` — `spring`, `joint` (ball-socket), `manifold` (contacts)
 //! - `collision` — OBB-OBB SAT narrow phase, broad phase
@@ -14,6 +15,7 @@
 
 pub mod maths;
 pub mod body;
+pub mod coloring;
 pub mod force;
 pub mod forces;
 pub mod collision;

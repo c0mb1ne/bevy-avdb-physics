@@ -30,6 +30,7 @@
 //! reference is the source of truth for the algorithm details.
 
 use crate::body::RigidBody;
+use crate::coloring::color_bodies;
 use crate::collision::broad_phase;
 use crate::force::{Force, SolverParams};
 use crate::forces::manifold::Manifold;
@@ -45,6 +46,12 @@ pub struct Solver {
     pub bodies: Vec<RigidBody>,
     /// All forces acting in the simulation (polymorphic).
     pub forces: Vec<Box<dyn Force>>,
+    /// Color of each body, from the greedy vertex coloring (see
+    /// [`crate::coloring::color_bodies`]). Adjacent bodies (connected by a
+    /// force) always carry different colors — what lets the primal step be
+    /// parallelized per color class in a future step. Recomputed every step
+    /// once the force set is finalized.
+    pub body_colors: Vec<usize>,
     /// Timestep, in seconds.
     pub dt: f32,
     /// Gravity scalar (applied along Y in this port; C++ applies along Z).
@@ -78,9 +85,12 @@ impl Solver {
     /// Create a solver with the given bodies and forces, using the C++
     /// reference default parameters (`Solver::defaultParams`).
     pub fn new(bodies: Vec<RigidBody>, forces: Vec<Box<dyn Force>>) -> Self {
+        // Compute the coloring before moving `bodies`/`forces` into the struct.
+        let body_colors = color_bodies(&bodies, &forces);
         Self {
             bodies,
             forces,
+            body_colors,
             dt: 1.0 / 60.0,
             gravity: -10.0,
             iterations: 10,
@@ -124,6 +134,14 @@ impl Solver {
             }
         }
         self.forces = active_forces;
+
+        // Recompute the body coloring from the final set of forces. The
+        // coloring (adjacent bodies never share a color) is what allows the
+        // primal step to be parallelized per color class in a future step.
+        // This runs after the broad phase (which may add manifolds) and after
+        // the force initialization (which may drop inactive forces), so the
+        // graph exactly matches the forces stamped in the primal loop below.
+        self.body_colors = color_bodies(&self.bodies, &self.forces);
 
         // 3. Initialize and warmstart the bodies (inertial position + warmstart).
         //    Copy dt/gravity out so we don't hold a borrow of self across the loop.

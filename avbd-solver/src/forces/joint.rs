@@ -197,6 +197,12 @@ impl Force for Joint {
             || self.body_a == Some(body_b) && self.body_b == body_a
     }
 
+    fn body_indices(&self) -> Option<(usize, usize)> {
+        // A world-anchored joint (body_a = None) connects only body B to the
+        // world, so it has no body-body edge.
+        self.body_a.map(|a| (a, self.body_b))
+    }
+
     fn update_primal(
         &self,
         bodies: &[RigidBody],

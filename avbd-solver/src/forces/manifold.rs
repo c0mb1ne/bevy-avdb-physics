@@ -196,6 +196,10 @@ impl Force for Manifold {
             || (self.body_a == body_b && self.body_b == body_a)
     }
 
+    fn body_indices(&self) -> Option<(usize, usize)> {
+        Some((self.body_a, self.body_b))
+    }
+
     fn update_primal(
         &self,
         bodies: &[RigidBody],

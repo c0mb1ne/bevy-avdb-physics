@@ -113,6 +113,20 @@ pub trait Force: Send + Sync {
     /// every pair.
     fn constrained_to(&self, body_a: usize, body_b: usize) -> bool;
 
+    /// Return the indices of the two bodies this force connects, or `None` if
+    /// the force does not connect two bodies (e.g. a world-anchored joint,
+    /// which connects a single body to the world).
+    ///
+    /// Used to build the body adjacency graph for vertex coloring (see
+    /// [`crate::coloring::color_bodies`]): two bodies connected by a force must
+    /// not share a color, so a valid parallel primal step can process bodies
+    /// per color class. Forces that connect exactly two bodies override this to
+    /// return their body indices; the default returns `None`, so existing
+    /// implementors are unaffected.
+    fn body_indices(&self) -> Option<(usize, usize)> {
+        None
+    }
+
     /// Stamp this force and its Hessian into the body's linear system.
     ///
     /// Called once per body per iteration. The solver accumulates the Hessian

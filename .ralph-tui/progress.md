@@ -41,6 +41,7 @@ after each iteration and it's included in prompts for context.
 - **Velocity-driven visuals must update after `step_physics` (BDF1)** — the solver overwrites `velocity` at the end of each step, so velocity arrows (and any velocity-based visual) must run after `step_physics`. The update system is ordered `update_debug_draw.after(step_physics).after(toggle_debug_draw)`.
 - **Bevy 0.20 gotchas (debug draw)** — `KeyboardInput` is **not** in `bevy::prelude`; import `bevy::input::keyboard::{KeyboardInput, Key, KeyCode}` and `bevy::input::ButtonState` (`KeyCode` *is* in the prelude). `Key` is `#[non_exhaustive]` but `Key::Character("g".into())` still constructs. `Handle` is not `Copy`, so a resource holding handles must not derive `Copy` — clone handles when reading from `Res`. `World::spawn` returns `EntityWorldMut` (call `.id()`).
 - **Fixed timestep + accumulation (`avbd-bevy/src/physics.rs`)** — `step_physics` accumulates the frame delta into `SolverResource::accumulator` (clamped to 0.1 s to avoid a death spiral after a long stall) and then steps while `accumulator >= dt - 1e-6`: `accumulator -= dt; solver.step();`. The **1e-6 epsilon is essential**: an f32 frame delta that should equal `dt` (1/60 s) can round to just below `dt`, and a strict `>=` comparison would drop a step. Because every frame advances simulation by an integer number of fixed `dt` steps, the solver runs the same step sequence at any refresh rate — that is the frame-rate independence. Verify headlessly with `TimeUpdateStrategy::ManualDuration`: N frames at 1/30 s → exactly 60 solver steps (rate = 1/dt). Note the first update has delta = 0, so the first frame steps nothing.
+- **Vertex coloring for a parallel primal (`avbd-solver/src/coloring.rs`)** — the body graph has one vertex per body and an undirected edge between two bodies whenever a force connects them (adjacent bodies must not be updated concurrently in the primal step, since each body's update reads the current state of already-processed bodies). `color_bodies(bodies, forces)` builds the adjacency list via the `Force::body_indices() -> Option<(usize, usize)>` trait method — **default `None`**, following the default-empty `debug_contacts` precedent so existing implementors are unaffected — then greedily assigns each body (in body-index order) the smallest non-negative color not used by its already-colored neighbors. This always yields a valid coloring (adjacent ⇒ different color) using at most `degree + 1` colors, in O(V·degree). A world-anchored joint (`body_a = None`) returns `None`, adding no body–body edge. The solver stores the result in `Solver::body_colors` and recomputes it each step after the force set is finalized (post broad phase + force init), so the graph exactly matches the forces stamped in the primal loop.
 
 ---
 
@@ -384,4 +385,33 @@ after each iteration and it's included in prompts for context.
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 129 solver + 13 bevy = 142 passing, 0 failed (including `t20_fixed_timestep_steps_match_timestep_rate`).
 - `timeout 30 cargo run --package avbd-bevy`: ran the full 30 s without panicking, exit code 124 (timeout), no errors in the log.
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-017
+
+### What was implemented
+- New `avbd-solver/src/coloring.rs` — `color_bodies(bodies: &[RigidBody], forces: &[Box<dyn Force>]) -> Vec<usize>`: builds the body adjacency graph from the forces and greedily vertex-colors it (in body-index order, each body takes the smallest non-negative color not used by its already-colored neighbors). Returns one color per body; adjacent bodies (connected by a force) always get different colors, and isolated bodies get color 0.
+- Added `body_indices() -> Option<(usize, usize)>` to the `Force` trait with a **default `None`** (following the default-empty `debug_contacts` precedent, so existing implementors are unaffected). Overrides: `Manifold` → `Some((body_a, body_b))`; `Spring` → `Some((body_a, body_b))`; `Joint` → `body_a.map(|a| (a, body_b))` (a world-anchored joint with `body_a = None` returns `None`, i.e. adds no body–body edge).
+- Added a public `Solver::body_colors: Vec<usize>` field, initialized in `Solver::new` and recomputed in `Solver::step()` immediately after the force set is finalized (after the broad phase and the force-init/drain loop), so the coloring exactly matches the forces stamped in the primal loop.
+- Added 6 unit tests in `coloring.rs` (`t29_coloring_*`): chain (adjacent differ, non-adjacent share color 0), triangle (needs 3 colors), disjoint bodies (both color 0), empty and single body, world-anchored joint adds no edge (its bodies share a color), and a 5×5 grid (valid for every edge, few colors used).
+- Per the acceptance criteria, the *parallel primal step itself* is out of scope for this story: the coloring is computed, stored, and ready, but `primal_iteration` still runs in sequential body-index order. Changing the iteration order (e.g. to parallel Jacobi per color class) would change the numerics of the existing tight-tolerance tests (card tower, friction slide, chain mail) and is deliberately deferred to a follow-up step.
+
+### Files changed
+- `avbd-solver/src/coloring.rs` — **new** (`color_bodies` + 6 `t29_coloring_*` tests).
+- `avbd-solver/src/force.rs` — `body_indices()` default trait method.
+- `avbd-solver/src/forces/manifold.rs`, `avbd-solver/src/forces/spring.rs`, `avbd-solver/src/forces/joint.rs` — `body_indices()` overrides.
+- `avbd-solver/src/solver.rs` — `body_colors` field, initialization in `new`, recomputation in `step()`, `use crate::coloring::color_bodies;`.
+- `avbd-solver/src/lib.rs` — `pub mod coloring;` + module doc entry.
+- `.ralph-tui/progress.md` — this section + 1 new codebase pattern.
+
+### Learnings
+- **`body_indices()` with a default `None` is the right shape for the adjacency query** — the solver stores forces as `Vec<Box<dyn Force>>` and cannot downcast (no `Box<dyn Force + Any>`), so body connectivity must be exposed through the trait. A default-`None` method (mirroring `debug_contacts`) keeps every existing implementor (Spring, Joint, Manifold, MockForce, MockActiveFlag) compiling unchanged, and makes coloring O(F) instead of an O(n²·F) `constrained_to` scan.
+- **Color after the force set is finalized, not right after the broad phase** — the broad phase may *add* manifolds and force initialization may *drop* inactive forces. Recomputing the coloring after both (at the end of step 2) yields exactly the graph of the forces stamped in the primal loop; computing it earlier would color against a superset of edges — still valid, but potentially using more colors than needed.
+- **`Solver::new` ownership** — `bodies`/`forces` are moved into the struct literal, so they cannot be borrowed for `color_bodies` inside the literal (E0382 "value borrowed here after move"). Compute the coloring into a local (`let body_colors = color_bodies(&bodies, &forces);`) *before* the `Self { ... }` literal.
+- **Trait-object boxing in tests** — `Box::new(spring(...))` is `Box<Spring>`, not `Box<dyn Force>`; to store it in a `Vec<Box<dyn Force>>` you must coerce (`Box::new(x) as Box<dyn Force>`) or have the helper return `Box<dyn Force>` directly. Same for `Box::new(joint)`.
+- **Parallel primal is the natural next step, but it's a separate story** — the coloring is the prerequisite; leaving `primal_iteration` in sequential order keeps the numerics of the existing tight-tolerance tests unchanged.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 135 solver + 13 bevy = 148 passing, 0 failed (baseline was 129 + 13 = 142; the 6 new `t29_coloring_*` tests all pass, no existing tests removed or weakened).
 - No git commits made (engine commits automatically).

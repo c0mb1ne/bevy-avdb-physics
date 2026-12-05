@@ -1,0 +1,87 @@
+# Iteration 13 Log
+
+## Metadata
+
+- **Task ID**: US-016
+- **Task Title**: Fixed timestep + accumulation
+- **Description**: As a developer, I want a fixed timestep with an accumulation buffer so that the simulation is frame-rate independent, so that results are consistent regardless of display refresh rate.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T02:40:47.163Z
+- **Ended At**: 2026-12-05T02:52:32.064Z
+- **Duration**: 11m 44s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/main.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/flag.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/src/physics.rs[0m
+I've found that `physics.rs` already contains an accumulator-based `step_physics` and a `t20_fixed_timestep_steps_match_timestep_rate` test. Let me check the git state and the remaining scene files to determine how complete this work is.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mstep_physics|accumulator|fixed timestep|fixed-timestep[0m
+[94m[shell][0m $ git -C /home/combine/agent/physics status && git -C /home/combine/agent/physics log --oneline -15
+The core accumulator code exists in `physics.rs`. Let me check the git history to see when it was introduced and whether US-016 was partially done in a previous iteration.
+
+[94m[shell][0m $ git -C /home/combine/agent/physics diff HEAD --stat
+[94m[shell][0m $ git -C /home/combine/agent/physics log -S "accumulator" --oneline -- avbd-bevy/src/physics.rs
+The accumulator was introduced in the original spring-chain work (US-001), and the rate-verification test (`t20_fixed_timestep_steps_match_timestep_rate`) exists. Next, I'll check whether all scenes are using the shared stepper, and run the full test suite to verify the current state.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mfn t20|fn t16[0m
+[94m[shell][0m $ grep -rn "ManualDuration\|delta_secs\|TimeUpdateStrategy" /home/combine/agent/physics/avbd-bevy/src/...
+All scenes use the shared `step_physics`. Now let me verify the full state with the actual quality gates. First, count the bevy tests and run the build:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96mfn t\d+_[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -20
+Build passes. Now the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -40
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "Running|test result|FAILED|...
+All tests pass (129 solver + 13 bevy). Let me confirm the specific fixed-timestep test ran, then run the app under a timeout:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --package avbd-bevy t20_fixed_timestep 2>&1 | grep -E "...
+Now the final acceptance criterion — run the app under a 30s timeout:
+
+[94m[shell][0m $ echo "EXIT_CODE=$?"
+The exit code shown was `tail`'s, not `timeout`'s (pipe). Let me re-run capturing the real exit code:
+
+[94m[shell][0m $ tail -5 /tmp/opencode/us016_run.log
+[94m[shell][0m $ wc -l /tmp/opencode/us016_run.log
+No panics or errors — exit 124 as required. Let me do a final check that no scene steps the solver directly outside the accumulator-based `step_physics`:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-bevy/src[0m pattern: [96m\.step\(\)|solver\.step[0m
+Everything checks out — the only system-level `solver.step()` is inside the accumulator loop, and the only other call is in the t24 headless test. All acceptance criteria are met. Next, I'll document the findings in `progress.md` — adding the accumulator pattern to the Codebase Patterns section and appending the US-016 section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && tail -35 .ralph-tui/progress.md && git status --short
+All acceptance criteria for US-016 are verified. Summary:
+
+## US-016 — Fixed timestep + accumulation
+
+**Status: already implemented** — the work was introduced with the original spring-chain wiring (US-001) in `avbd-bevy/src/physics.rs`:
+- `step_physics` accumulates the frame delta (clamped to 0.1 s against death spirals) into `SolverResource::accumulator`, then steps the solver while `accumulator >= dt - 1e-6` — each substep is exactly `solver.dt = 1/60` s.
+- All scene plugins (flag — live scene —, box pile, pendulum, spring chain) register this shared system; the only other `solver.step()` call is in the t24 headless test.
+- `t20_fixed_timestep_steps_match_timestep_rate` verifies the rate: 30 frames @ 1/30 s → exactly 60 steps (60/s = 1/dt).
+
+**Verification results (all green):**
+| Criterion | Result |
+|---|---|
+| Fixed timestep + accumulator | ✅ `step_physics` + `SolverResource.accumulator` (`physics.rs` 64–73, 119–129) |
+| Fixed substeps per frame from accumulated time | ✅ `while` loop |
+| Stable/deterministic at any frame rate | ✅ integer fixed-dt steps per frame → identical step sequence at any refresh rate |
+| Step rate matches 1/dt | ✅ t20 test passes (60 steps in 1.0 s at 30 Hz) |
+| `cargo build --workspace` | ✅ passes (only pre-existing unused-dep warnings) |
+| `cargo test --workspace` | ✅ 129 solver + 13 bevy = 142 passing, 0 failed |
+| `timeout 30 cargo run --package avbd-bevy` | ✅ ran full 30 s, exit code 124 (timeout, not a crash), no panics in log |
+
+**Changes this iteration:** no source files — only `.ralph-tui/progress.md` (US-016 section + a new "Fixed timestep + accumulation" entry in the Codebase Patterns section, documenting the essential `1e-6` epsilon and 0.1 s clamp details). No git commits made.
+
+<promise>COMPLETE</promise>
