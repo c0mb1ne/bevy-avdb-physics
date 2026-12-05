@@ -9,7 +9,8 @@
 //! - `coloring` — greedy vertex coloring of the body graph (parallel-primal groundwork)
 //! - `force` — `Force` trait (`initialize`, `update_primal`, `update_dual`)
 //! - `forces` — `spring`, `joint` (ball-socket), `manifold` (contacts)
-//! - `collision` — OBB-OBB SAT narrow phase, broad phase
+//! - `collision` — OBB-OBB SAT narrow phase, naive O(n²) broad phase
+//! - `broad_phase` — spatial hash grid broad phase
 //! - `solver` — `Solver` struct + `step()` (inertial position, warmstart,
 //!   N-iteration sequential Gauss-Seidel primal loop, BDF1 velocity update)
 
@@ -19,4 +20,5 @@ pub mod coloring;
 pub mod force;
 pub mod forces;
 pub mod collision;
+pub mod broad_phase;
 pub mod solver;

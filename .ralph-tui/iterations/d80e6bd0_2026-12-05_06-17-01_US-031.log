@@ -1,0 +1,175 @@
+# Iteration 15 Log
+
+## Metadata
+
+- **Task ID**: US-031
+- **Task Title**: Rayon-parallel primal step
+- **Description**: As a developer, I want a rayon-parallel primal step that processes bodies grouped by color, so that the solver scales to large scenes (the main CPU speedup over the sequential C++ demo).
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T03:17:01.862Z
+- **Ended At**: 2026-12-05T03:43:45.177Z
+- **Duration**: 26m 43s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ find /home/combine/agent/physics -type f -name "*.toml" -not -path "*/target/*" | head -50 && echo "...
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ ls -la /home/combine/agent/physics/avbd-solver/src/ /home/combine/agent/physics/avbd-solver/src/forc...
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me read the key type definitions to understand the Send/Sync constraints for rayon parallelization.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+The `Force` trait already has `Send + Sync` supertraits. Now let me check `RigidBody` and `maths::solve`:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m pattern: [96mpub fn solve[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/maths.rs[0m
+Now let me look at the existing test scene builders and how orientation/position comparisons are done in tests:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mfn t19_solver_card_tower|fn t22_solver_ball_on_chain_mail|fn t14_solver|fn t18_solver_broad_phase_persists[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96morientation - |orientation\.length|\.orientation - |Quat::IDENTITY|orientation_sub|abs_diff_eq[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+I now have a complete understanding. Let me check the `avbd-bevy` Cargo.toml and the workspace layout before implementing, and verify rayon is available:
+
+[94m[read][0m [95m/home/combine/agent/physics/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-bevy/Cargo.toml[0m
+Rayon is a direct dependency of `avbd-solver`. Now let me implement. First, I'll refactor the `step` method to support both sequential and parallel primal paths:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me add the `primal_iteration_parallel` method between `primal_iteration` and `dual_iteration`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me add the `compute_body_delta` helper function near the other free functions:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me build the solver crate to verify the implementation compiles before adding the test:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | tail -40
+`par_iter` lives in `rayon::iter`. Let me fix the path:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me use the idiomatic rayon prelude approach instead:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build -p avbd-solver 2>&1 | tail -40
+Build passes. Now let me look at the end of the test module to add my comparison test:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && wc -l avbd-solver/src/solver.rs && tail -60 avbd-solver/src/solver...
+Let me add a temporary measurement test to determine the actual parallel-vs-sequential difference before finalizing the tolerance:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t30_parallel_primal_matches_sequential -...
+The difference is small: max position diff ~0.0126, orientation diff 0 (after 300 steps). Let me verify it stays bounded at a longer run (600 steps, matching the card-tower test) to pick a safe tolerance:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t30_parallel_primal_matches_sequential -...
+The difference actually shrinks as the system settles (0.0126 at step 300, 0.0011 at step 600). To make the test robust, I'll track the maximum difference over the *entire* run (not just the end), so the tolerance covers the transient phase too. Let me rewrite the test:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t30_parallel_primal_matches_sequential 2...
+The peak transient difference is 0.23, much larger than the final-state difference (0.0011). Let me understand the trajectory — where does the difference peak, and is the final equilibrium reliably close? Let me instrument with per-step tracking:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cat > /tmp/opencode/measure.rs <<'EOF' // scratch measurement via ...
+The peak transient difference is 0.23 (much larger than the final equilibrium difference of 0.0011). Let me understand the trajectory by measuring per-step differences to pick robust tolerances. Let me instrument with a temporary measurement:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me measure the trajectory to understand where the transient peaks and confirm the equilibrium is tight. I'll add temporary instrumentation:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t30_parallel_primal_matches_sequential -...
+The trajectory is clear: the difference peaks at ~0.23 in the early transient (steps ~1–100), then decays smoothly — 0.09 at step 100, 0.0125 at 300, 0.0021 at 500, and 0.0011 at the final step. Both schemes converge to the same equilibrium. My `peak_step` tracking had a bug (irrelevant now — I have the data I need).
+
+Let me finalize the test with a clean, robust design: finiteness throughout, a bounded-transient assertion, and a tight final-equilibrium assertion. Let me rewrite the test body:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now let me run the t30 test to confirm it passes with the new tolerances:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver t30_parallel_primal_matches_sequential 2...
+The t30 test passes. Now let me run the full solver test suite and the complete workspace build + test to ensure nothing is broken:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test -p avbd-solver 2>&1 | grep -E "test result|running|erro...
+All 136 solver tests pass (135 original + 1 new). Now let me run the full workspace build and complete test suite including avbd-bevy:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | grep -E "error|warning|Finished|Com...
+Clean workspace build with no warnings. Now the full workspace test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|Running|error\[...
+All tests pass (136 solver + 13 bevy = 149 total, 0 failed). Let me verify the warning situation — the `rayon` unused-dep warning should now be gone since rayon is actually used:
+
+[94m[shell][0m $ cargo test -p avbd-solver --no-run 2>&1 | grep -iE "warning" | grep -iE "rayon|solver.rs|unused|dead...
+Let me get the full warning picture for the solver test build to confirm I haven't introduced any new warnings (baseline had 25 pre-existing warnings):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && touch avbd-solver/src/solver.rs && cargo test -p avbd-solver --no-...
+No new warnings — the count is the same 25 as baseline (23 pre-existing "mutable ref to const" in test code, `BALL_HALF`, one unused-mut, all in untouched test code). The `rayon` unused-dep warning is gone since rayon is now used. Let me review the full diff of my changes:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status && echo "=== DIFF STAT ===" && git diff --stat
+Let me review the actual solver.rs diff to verify the implementation is clean:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git diff avbd-solver/src/solver.rs
+The implementation is clean and correct:
+- **Phase 1 (parallel)**: `par_iter` over each color class's body indices, computing deltas via `compute_body_delta` (read-only, so race-free).
+- **Phase 2 (write-back)**: sequential, each write targets a distinct body.
+- `step()` stays sequential by default; `step_parallel()` is the opt-in parallel variant.
+- The non-zero difference (0.23 transient, 0.0011 final) proves the parallel path does non-trivial color-grouped work.
+
+Now let me update `.ralph-tui/progress.md`. Let me read the current structure:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me see the end of the file to know where to append, and check the date/section heading style:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && echo "=== TOTAL LINES ===" && wc -l .ralph-tui/progress.md && echo...
+I now understand the structure. The last section is US-017 (ends at line 417). Sections use `## 2026-12-05 - US-XXX` (hyphen) format. Let me first add a reusable pattern to the Codebase Patterns section, inserting after the vertex-coloring pattern (line 44) and before the `---`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now let me append the US-031 section at the end of the file, anchoring on the unique final lines of the US-017 section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Both edits to `progress.md` are done. Let me do a final verification: confirm the code still builds/tests cleanly, the progress.md sections are well-formed, and no git commits were made:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && echo "=== FINAL BUILD (workspace) ===" && cargo build --workspace ...
+All verified. Let me confirm the new pattern bullet landed correctly in the Codebase Patterns section (top of file) and review the final section:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+All sections are correctly placed. Let me verify there are no leftover debug statements (eprintln/println) in the code and confirm the test has no instrumentation artifacts:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && echo "=== debug prints in solver.rs ===" && grep -nE "println!|epr...
+Everything is complete and verified. Here's a summary of the work:
+
+## US-031: Rayon-parallel primal step — Complete
+
+### What was implemented
+
+**`avbd-solver/src/solver.rs`** (the only code file changed):
+- **`Solver::step_parallel()`** — new public method, identical to `step()` except the primal loop runs in parallel. The existing `step()` keeps the sequential default (now delegates to `step_impl(false)`), so the existing tight-tolerance tests (card tower, friction slide, chain mail) are untouched.
+- **`Solver::primal_iteration_parallel()`** — processes bodies per color class: for each color, gather its body indices, compute all displacements concurrently (rayon `par_iter`), then write deltas back.
+- **`compute_body_delta()`** — new shared free helper (read state → stamp forces → LDL^T solve → return `(dx_lin, dx_ang)`) used by **both** the sequential and parallel loops. The two differ only in which neighbors' mid-iteration state each body reads.
+- **`use rayon::prelude::*;`**
+- **`t30_parallel_primal_matches_sequential`** test + `build_card_tower_scene()` helper — two identical card-tower solvers stepped in lockstep (600 steps), one `step()`, one `step_parallel()`.
+
+### Key design decisions
+- **Two-phase per color class** (parallel read-only compute → sequential write-back). The write-back needs `&mut self.bodies[i]` while stamping needs `&self.bodies`, so they can't overlap. Write-back order is irrelevant since each body's update depends only on its own read + delta.
+- **`step()` stays sequential by default** — parallel is opt-in, preserving existing numerics.
+- **`Force` already has `Send + Sync`** supertraits, so rayon closures type-check.
+
+### Verification
+| Check | Result |
+|-------|--------|
+| `cargo build --workspace` | ✅ clean, no new warnings (rayon unused-dep gone) |
+| `cargo test --workspace` | ✅ **149 passing** (136 solver + 13 bevy), 0 failed |
+| Parallel vs sequential | transient peak ~0.23 (bounded), final equilibrium ~1e-3 (tight) |
+| Git commits | ✅ none made (last commit is US-017) |
+
+### Progress log
+- Appended `## 2026-12-05 - US-031` section (implementation, files changed, learnings, validation).
+- Added 2 reusable patterns to the top `## Codebase Patterns` section (rayon parallel primal two-phase; parallel-vs-sequential comparison tolerances).
+
+<promise>COMPLETE</promise>

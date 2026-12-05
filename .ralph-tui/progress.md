@@ -7,6 +7,7 @@ after each iteration and it's included in prompts for context.
 
 *Add reusable patterns discovered during development here.*
 
+- **Spatial hash grid broad phase (`avbd-solver/src/broad_phase.rs`)** — a spatial hash is only *complete* when the cell size is at least the largest possible sum of two body radii: `cell_size = 2 * max(radius)`. Then any two bodies whose bounding spheres overlap (center distance `<= r_a + r_b`) differ by at most one cell along every axis, so a 27-cell (3×3×3) neighborhood scan never misses a candidate pair. Reuse the **exact same** overlap predicate as the naive O(n²) test (`dot(dp, dp) <= r * r`, same operand order) so the returned pair set is bit-identical to the naive one (including the `<=` touching-boundary semantics); sort pairs so the order matches the naive loop order (ascending `a`, then `b`). The `b > a` filter during the scan guarantees each unordered pair is considered exactly once (no duplicates). Cell indices use `floor` division (not Rust's truncating `/`), so negative coordinates hash into the cell that actually contains them. The naive `broad_phase` in `collision.rs` is kept as the reference for regression tests — the spatial hash is a drop-in replacement for it.
 - **OBB-OBB SAT collision (`avbd-solver/src/collision.rs`)** — faithful port of the C++ reference (`savant117/avbd-demo3d/source/collide.cpp`), verified against a standalone C++ harness. Key invariants: (1) best axis = max separation `distance - (r_a + r_b)` (the minimum-penetration axis); (2) face-vs-edge selection is `0.95 * edgeSep > faceSep + 0.01` — deep penetration (e.g. 0.5) yields a single *edge* contact, shallow (0.1) yields 4 *face* contacts; (3) feature keys: face = `(AXIS_FACE_A|B << 24)|(refAxis << 16)|(incAxis << 8)|i`, edge = `(AXIS_EDGE << 24)|(axisA << 8)|axisB` (AXIS_FACE_A=0, AXIS_FACE_B=1, AXIS_EDGE=2); (4) `r_a`/`r_b` are in each body's **local** frame, basis row 0 = normal B→A. When porting, assert expected values against the C++ harness — the SAT classification can differ from visual geometry (a corner-into-face config can produce an edge key).
 - **Row-major → column-major matrix conversion (`avbd-solver/src/forces/manifold.rs`)** — C++ `float3x3` is row-major but glam `Mat3` is column-major. To make `M * v` match the reference, build matrices with `Mat3::from_rows(row0, row1, row2)` where each row is the C++ row (e.g. the angular Jacobian rows are `cross(rWorld, basis.row(i))`). A naive column-wise construction transposes the result and silently corrupts the Hessian stamp.
 - **Angular-delta helper (`orientation_sub`)** — C++ `quat - quat` is `(a * inverse(b)).vec() * 2.0`. Reuse the shared `orientation_sub(a, b) = (a * b.inverse()).xyz() * 2.0` helper (from `joint.rs`) in every force for the angular displacement from the start-of-step orientation; do not derive a new formula.
@@ -444,4 +445,32 @@ after each iteration and it's included in prompts for context.
 ### Validation
 - `cargo build --workspace`: passes, no new warnings (the pre-existing `rayon` unused-dep warning is gone now that rayon is used; the remaining 25 warnings in the solver test build are pre-existing test-code warnings).
 - `cargo test --workspace`: 136 solver + 13 bevy = 149 passing, 0 failed (baseline was 135 + 13 = 148; the new `t30_parallel_primal_matches_sequential` passes, no existing tests removed or weakened).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-018
+
+### What was implemented
+- New module `avbd-solver/src/broad_phase.rs` — a spatial hash grid broad phase:
+  - `SpatialHashGrid` struct: cell size = `2 * max(radius)` over all bodies (fallback 1.0 for all-zero radii), bodies hashed by center into `HashMap<(i64, i64, i64), Vec<usize>>` cells via `floor(x / cell_size)` per axis.
+  - `SpatialHashGrid::pairs(bodies)` — scans each body's 27 neighboring cells (3×3×3), filters with the exact naive bounding-sphere overlap predicate (`dot(dp, dp) <= r * r`), keeps only `b > a` pairs (no duplicates), and sorts ascending by `(a, b)`. The result is exactly the naive `broad_phase` pair set in the same order — a drop-in replacement.
+  - `pub fn broad_phase_hash(bodies: &[RigidBody]) -> Vec<(usize, usize)>` — convenience wrapper (build grid, return pairs).
+- Registered `pub mod broad_phase;` in `lib.rs` (and the module list doc comment).
+- Added 10 unit tests (`t31_broad_phase_hash_*`), including a 50-trial random-scene equivalence test against the naive O(n²) `broad_phase` (no missed pairs, no spurious pairs) and a 5,000-box dense-grid equivalence test (the motivating large scene).
+- **Solver unchanged**: per the PRD, wiring the spatial hash into `Solver::step()` plus the performance verification belongs to US-032 (Broad phase integration + performance verification). The naive `broad_phase` in `collision.rs` remains in place and is the regression reference.
+
+### Files changed
+- `avbd-solver/src/broad_phase.rs` — **new** (`SpatialHashGrid`, `broad_phase_hash`, `cell_index`, `bounding_spheres_overlap`, 10 `t31_broad_phase_hash_*` tests).
+- `avbd-solver/src/lib.rs` — `pub mod broad_phase;` + doc comment update.
+- `.ralph-tui/progress.md` — this section + one new codebase pattern.
+
+### Learnings
+- **Completeness comes from the cell size, not the search.** `cell_size = 2 * max(radius)` (the maximum possible `r_a + r_b`) is what guarantees an overlapping pair is always within one cell per axis; the 27-cell scan alone would miss pairs that straddle two cell boundaries. This invariant is why the fallback cell size for zero-radius bodies must exist (avoids division by zero).
+- **Bit-identical predicates guarantee regression safety.** Using the same overlap expression (same operand order) as `collision::broad_phase` means the hash returns exactly the same set — including the `<=` touching-boundary semantics — so it can be swapped into the solver without changing contact behavior. The random equivalence test (50 trials × 30 random-sized bodies) is the empirical guarantee for this.
+- **`floor` vs truncation for negative coordinates.** Rust's `f32 /` truncates toward zero; `(x / s).floor()` is required for correct cell mapping of negative positions (cells on the negative side would otherwise be off by one).
+- **The 5,000-box equivalence test is cheap to run** — the naive O(n²) reference takes only ~tens of ms in debug for n = 5,000 (12.5M simple comparisons), so the "matches naive" assertion doubles as the large-scene sanity check without any timing (timing assertions would be flaky in CI).
+- **Test prefix `t31` was free** — t24–t28 are taken by bevy flag/debug-draw tests, t29 by coloring, t30 by parallel primal; the new spatial-hash tests use `t31_broad_phase_hash_*` in their own module's test block.
+
+### Validation
+- `cargo build --workspace`: passes, no new warnings (only the pre-existing unused-dep `criterion` warning).
+- `cargo test --workspace`: 146 solver + 13 bevy = 159 passing, 0 failed (baseline was 136 + 13 = 149; the 10 new `t31_broad_phase_hash_*` tests all pass, no existing tests removed or weakened).
 - No git commits made (engine commits automatically).
