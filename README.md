@@ -23,6 +23,39 @@ cargo test --workspace    # unit tests (avbd-solver + avbd-bevy)
 cargo bench --package avbd-solver --bench solver_step   # Criterion benchmarks
 ```
 
+## Solver parameters
+
+The defaults below are those of the C++ reference implementation (`Solver::defaultParams` in
+`savant117/avbd-demo3d`, `solver.cpp`) as mirrored by `Solver::new()` in
+[`avbd-solver/src/solver.rs`](avbd-solver/src/solver.rs); the penalty/collision constants are
+ported from the C++ `solver.h` and live in [`avbd-solver/src/forces/manifold.rs`](avbd-solver/src/forces/manifold.rs)
+(`PENALTY_MIN`, `PENALTY_MAX`, `COLLISION_MARGIN`, `STICK_THRESH`) and
+[`avbd-solver/src/forces/joint.rs`](avbd-solver/src/forces/joint.rs) (`PENALTY_MIN`, `PENALTY_MAX`).
+They correspond to [Table 2 of the paper](https://doi.org/10.1145/3731195)
+(Giles, Diaz, Yuksel, *Augmented Vertex Block Descent*, ACM Trans. Graph., 2025) — note the demo
+intentionally deviates from the paper's "used" values (β = 10, α = 0.95, γ = 0.99): the C++
+`defaultParams()` comment states the choice of β "depends on the length, mass, and constraint
+function scales (ie units) of your simulation", and the demo uses larger β values for that reason.
+
+| Parameter | Default | What it controls | Recommended range | Symptoms of mis-tuning |
+|-----------|---------|------------------|-------------------|------------------------|
+| `dt` | `1/60` s | Timestep. The Bevy app accumulates frame time and steps in integer multiples of `dt`, so the simulation is frame-rate independent. | `1/120`–`1/30` | Too large: stiff joints/contacts overshoot, jitter, unstable stacks. Too small: more CPU work per simulated second, no stability benefit. |
+| `gravity` | `-10.0` (along Y; the C++ reference applies it along Z) | Gravity strength. Scenes can override per-scene (e.g. the flag scene uses `−5` to reduce cloth sag). | Scene-dependent; `−10` matches the reference | Too large: objects fall faster, stronger contact forces. Too small: floaty behavior, weak contact pressure. |
+| `iterations` | `10` | Number of Gauss–Seidel primal/dual iterations per step — how far the solve converges in one step. | 5–20 (paper parameter tests use 20; benchmarks use 4) | Too few: joint stretching, contact penetration, visible constraint error. Too many: CPU cost with little visible benefit. |
+| `beta_lin` | `10000.0` | Ramping rate of the linear penalty per iteration (`penalty += \|C\|·β`), i.e. how fast linear constraints (contact normal, joint position) become stiff. | Paper suggests ~1–1000; the demo uses 10000 to match its units | Too small: slow convergence — it takes many frames to build up sufficient stiffness and dual variables. Too large: excessive stiffness, energy injection, possible instability. |
+| `beta_ang` | `100.0` | Same as `beta_lin`, but for angular constraints (joint orientation). | Paper suggests ~1–1000; the demo uses 100 | Same as `beta_lin` |
+| `alpha` | `0.99` | Stabilization: the fraction of the previous frame's constraint error corrected in the current frame (Baumgarte-like spread of error correction). | `[0, 1]` (paper uses 0.95) | Too small: explosive error correction → jitter and energy injection. Too close to 1: old error is never corrected and accumulates over time. |
+| `gamma` | `0.999` | Warmstarting decay: multiplies the penalty and dual λ each step (new constraints start at `PENALTY_MIN` and ramp up from there). | `[0, 1)` — must be `< 1` (paper uses 0.99) | Too small (→ 0): warmstarting disabled → poor convergence, everything recomputed from scratch each frame. `1`: invalid — the penalty could never decrease. |
+| `PENALTY_MIN` | `1.0` | Lower clamp on the penalty; the initial penalty of a newly created constraint. | — | Too large: new contacts start out overly stiff. |
+| `PENALTY_MAX` | `1e10` | Upper clamp on the penalty ramp. Joints additionally cap the ramp at their material stiffness. | — | Too small: constraints never get stiff enough. |
+| `COLLISION_MARGIN` | `0.01` | Contact dead zone: contact force only acts when penetration exceeds this margin (prevents flickering contacts). | Scene-scale dependent (e.g. 0.005–0.05) | Too small: contacts flicker at the boundary. Too large: bodies visibly sink before force engages (resting gap settles at the margin). |
+| `STICK_THRESH` | `1e-5` | Tangential residual below which a contact counts as "sticking" (static friction). | Scene-scale dependent (e.g. 1e-6–1e-3) | Too large: sliding contacts mis-detected as sticking → stick-slip jitter. Too small: contacts always slide, no static friction. |
+
+`dt`, `gravity`, `iterations`, and `params` (`alpha`, `gamma`, `beta_lin`, `beta_ang`) are public
+fields on [`Solver`](avbd-solver/src/solver.rs) and can be set per scene at build time (see the
+flag and pendulum scenes for examples). The penalty/collision constants are module-level `const`s
+in this port and are not tunable at runtime.
+
 ## Performance
 
 The Phase 7 target (see [`PLAN.md`](PLAN.md)) is **≥ 5,000 boxes @ 60 fps on a desktop CPU with
