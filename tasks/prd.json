@@ -463,11 +463,12 @@
         "cargo test passes (all unit tests pass; do not delete or weaken existing tests)"
       ],
       "priority": 23,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "dependsOn": [
         "US-017"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-018",
@@ -696,6 +697,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-05T03:17:00.556Z"
+    "updatedAt": "2026-12-05T03:43:45.185Z"
   }
 }

@@ -1,0 +1,223 @@
+# Iteration 14 Log
+
+## Metadata
+
+- **Task ID**: US-017
+- **Task Title**: Implement greedy vertex coloring
+- **Description**: As a developer, I want greedy vertex coloring of bodies so that concurrently updated bodies are not adjacent, so that the primal step can be parallelized.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T02:52:33.183Z
+- **Ended At**: 2026-12-05T03:17:00.544Z
+- **Duration**: 24m 27s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/PLAN.md[0m pattern: [96mUS-017|color|parallel|parallelize[0m
+[94m[grep][0m [95m/home/combine/agent/physics[0m pattern: [96mcolor[0m
+[94m[read][0m [95m/home/combine/agent/physics/PLAN.md[0m
+Now let me check the beads database for the US-017 story details and look at the forces (spring/joint) to understand how forces connect bodies:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && bd list 2>/dev/null | head -50 || ls .beads/
+[94m[shell][0m $ grep -o '"id":"[^"]*"' .beads/issues.jsonl | wc -l
+[94m[shell][0m $ cd /home/combine/agent/physics && ls .beads/ && ls tasks/ 2>/dev/null | head
+[94m[shell][0m $ grep -n "US-017" tasks/* 2>/dev/null | head
+[94m[shell][0m $ cd /home/combine/agent/physics && sed -n '180,230p' tasks/prd-avbd-augmented-vertex-block-descent-ru...
+[94m[shell][0m $ cd /home/combine/agent/physics && python3 -c " import json d = json.load(open('.beads/prd.json')) fo...
+[94m[shell][0m $ bd list --all 2>&1 | head -40
+The beads DB only has the epic — no story beads to claim. Now let me study how forces store body indices (to build the adjacency graph):
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+Now let me read the manifold force fields (to know how to extract body pairs) and check the forces mod:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/mod.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m pattern: [96mconstrained_to[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mimpl Force for|fn constrained_to[0m
+Let me check which test-name prefixes are already used in the solver crate, and look at how `constrained_to` is implemented in manifold/joint:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t\d+_[0m
+I have the full picture now. Let me check the joint's `constrained_to` implementation and the Cargo.toml files before writing code:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/Cargo.toml[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+I have most of the picture. Let me read the exact struct fields and trait details before writing code.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now let me look at the struct field definitions of each force type:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces[0m pattern: [96mpub struct (Spring|Manifold|Joint)\{|body_a|body_b[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m pattern: [96mpub struct Spring|body_a|body_b|pub fn new[0m
+Let me check the exact `RigidBody::new` signature and how forces are constructed in tests:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m pattern: [96mpub fn new|pub struct RigidBody|pub mass|pub position|pub size|pub density|pub friction|pub velocity|pub angular_velocity|pub moment[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/body.rs[0m
+Now let me look at the solver's test module (its imports and a spring-construction example) and the end of the file:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me see how the spring-convergence test constructs bodies and springs (to mirror the pattern in my tests):
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me find the `build_3block_chain` helper and check how chain-mail/card-tower tests build graphs (for a realistic test graph):
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mfn build_3block_chain|fn build_|fn build_card_tower|fn build_chain_mail[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Let me check the `Joint::new` signature (for a world-anchored-force test) and confirm `t29` is free across the crate:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src[0m pattern: [96mfn t29_|fn t28_[0m
+`t29` is free and I have all the details. Let me implement. First, create the `coloring.rs` module:
+
+[94m[write][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m "//! Greedy vertex coloring of the solver's body graph.
+//!
+//! The body graph has one vertex per rigid body and an undirected edge between
+//! two bodies whenever a force connects them. Two adjacent b... (9874 chars)"
+Now add `body_indices()` to the `Force` trait (after `constrained_to`):
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/force.rs[0m
+Now add the `body_indices` overrides. Let me see the exact context after each `constrained_to` to make unique edits:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now I'll add the overrides. Manifold and spring have identical `constrained_to`, so I'll disambiguate using the `params` vs `_params` in the following `update_primal`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/manifold.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/spring.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/forces/joint.rs[0m
+Now update the `Solver` struct: add the field, initialize in `new`, and recompute in `step`. First the import and struct field:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now initialize `body_colors` in `Solver::new` and recompute it in `step()`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+Now register the module in `lib.rs`:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+I accidentally added a spurious `pub mod color;` line. Let me fix that:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+Let me also update the module list in the `lib.rs` doc comment for consistency:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/lib.rs[0m
+Now let's build and run the tests:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -40
+The struct literal moves `bodies`/`forces` before `color_bodies` can borrow them. Let me compute `body_colors` before the literal:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo build --workspace 2>&1 | tail -30
+Build passes (only the pre-existing `rayon` warning). Now run the full test suite:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | tail -60
+Test compilation errors — let me see the actual error messages:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^error|error\[|-->" | head ...
+My test helpers return concrete types but I'm collecting into `Vec<Box<dyn Force>>`. Let me fix the helper to return `Box<dyn Force>` and remove the double-wrapping at call sites. Let me view the current test section:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+Let me see the rest of the grid test:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+Now I'll fix the helper to return `Box<dyn Force>` and remove the double-wrapping at call sites:
+
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+[94m[edit][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+Now let me run the tests again:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "^error|error\[|test result|...
+All tests pass. Let me confirm the full counts and that nothing regressed (baseline was 129 solver + 13 bevy = 142; I added 6 new tests):
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|Running|Compili...
+All green: 135 solver (129 baseline + 6 new) + 13 bevy = 148 passing, no regressions. Now let me update `.ralph-tui/progress.md`. Let me read the current file to match its format:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Let me read the rest of the file to see the latest section format and the end:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+I have the full format now. Let me add the new codebase pattern after the fixed-timestep pattern (line 43), then append the US-017 section at the end.
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Now append the US-017 section at the end of the file, anchoring on the unique last lines of the US-016 section:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Let me verify the final state of the key changed files and run a clean build+test once more to confirm everything is green:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+The solver changes look correct. Let me run the final verification and check for any new warnings introduced by my changes:
+
+[94m[shell][0m $ echo "=== build done ==="
+No new warnings from my changes. Final full test run:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && cargo test --workspace 2>&1 | grep -E "test result|FAILED|panicked...
+All green: **135 solver (129 baseline + 6 new) + 13 bevy = 148 passing, 0 failed**. Let me do a final review of the complete `coloring.rs` to confirm it's coherent:
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/coloring.rs[0m
+Everything is complete and verified. Here's a summary of what I implemented for **US-017** (greedy vertex coloring of solver bodies):
+
+## Changes
+
+**New file** `avbd-solver/src/coloring.rs`
+- `color_bodies(bodies, forces) -> Vec<usize>` — builds the body adjacency graph (an edge whenever a force connects two bodies) and greedily vertex-colors it in body-index order (each body gets the smallest non-negative color not used by its already-colored neighbors). Adjacent bodies always get different colors; isolated bodies get color 0.
+- 6 tests (`t29_coloring_*`): chain, triangle (needs 3 colors), disjoint bodies, empty/single, world-anchored joint adds no edge, and a 5×5 grid — all verify **no adjacent bodies share a color**.
+
+**`Force` trait** (`force.rs`)
+- Added `body_indices() -> Option<(usize, usize)>` with a **default `None`** (mirroring the existing default-empty `debug_contacts`), so all existing implementors compile unchanged. This makes coloring O(F) rather than an O(n²·F) `constrained_to` scan.
+
+**Force overrides**
+- `Manifold` / `Spring` → `Some((body_a, body_b))`; `Joint` → `body_a.map(|a| (a, body_b))` (world-anchored joint returns `None` → no edge).
+
+**`Solver`** (`solver.rs`)
+- New public `body_colors: Vec<usize>` field, initialized in `Solver::new` and recomputed each step **after** the force set is finalized (post broad-phase + force-init/drain), so it exactly matches the forces stamped in the primal loop.
+
+**`lib.rs`** — registered `pub mod coloring;` and updated the module doc.
+
+**`.ralph-tui/progress.md`** — added a "vertex coloring" entry to *Codebase Patterns* and a full `## 2026-12-05 - US-017` section.
+
+## Scope note
+Per the acceptance criteria, only the coloring was in scope. I deliberately left `primal_iteration` in sequential order — parallelizing it (e.g. Jacobi per color class) would change the numerics of the existing tight-tolerance tests (card tower, friction slide, chain mail) and is left as a follow-up. The coloring is stored and ready for that.
+
+## Validation
+- `cargo build --workspace`: passes (only pre-existing `rayon`/`criterion` warnings; no new warnings from my changes).
+- `cargo test --workspace`: **135 solver + 13 bevy = 148 passing, 0 failed** (baseline was 129 + 13 = 142; the 6 new tests pass, no existing tests removed or weakened).
+- No git commits made (engine commits automatically).
+
+[94m[question][0m
+This is a non-interactive run, so I'll proceed with the reasonable assumption that the task's stated scope is complete: the acceptance criteria for US-017 call for the coloring + validity tests, and the parallel primal step was explicitly out of scope (it would change numerics of the existing tight-tolerance tests). I will **not** start that follow-up work, and I will **not** make any git commits (per the "no git commits" requirement — the engine commits automatically).
+
+## Final status — US-017 complete
+
+**What was implemented**
+- Greedy vertex coloring of solver bodies (`avbd-solver/src/coloring.rs`) so bodies connected by a force (adjacent) never share a color — the prerequisite for a parallel primal step.
+- `Force::body_indices()` trait method (default `None`) + overrides in `Manifold`, `Spring`, `Joint` — O(F) adjacency extraction.
+- `Solver::body_colors` public field, initialized in `new` and recomputed each step after the force set is finalized.
+- 6 new tests (`t29_coloring_*`) verifying no adjacent bodies share a color.
+- `.ralph-tui/progress.md` updated (new codebase pattern + `## 2026-12-05 - US-017` section).
+
+**Validation**
+- `cargo build --workspace` — passes (only pre-existing `rayon`/`criterion` warnings).
+- `cargo test --workspace` — **148 passing, 0 failed** (135 solver incl. 6 new + 13 bevy; baseline 142, no tests removed/weakened).
+- No git commits made.
+
+<promise>COMPLETE</promise>
