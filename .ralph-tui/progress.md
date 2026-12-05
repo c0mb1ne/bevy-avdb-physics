@@ -40,6 +40,7 @@ after each iteration and it's included in prompts for context.
 - **Contact count is not stable while settling — assert tracking, not equality** — a ball resting on a pile jitters, so the contact count drifts between frames (e.g. 130 → 131 over 30 frames). The "draw updates each frame" assertion should check that the marker/normal pool count equals the *current* contact count and that each marker sits at its *current* contact point, rather than asserting the count is unchanged from an earlier frame.
 - **Velocity-driven visuals must update after `step_physics` (BDF1)** — the solver overwrites `velocity` at the end of each step, so velocity arrows (and any velocity-based visual) must run after `step_physics`. The update system is ordered `update_debug_draw.after(step_physics).after(toggle_debug_draw)`.
 - **Bevy 0.20 gotchas (debug draw)** — `KeyboardInput` is **not** in `bevy::prelude`; import `bevy::input::keyboard::{KeyboardInput, Key, KeyCode}` and `bevy::input::ButtonState` (`KeyCode` *is* in the prelude). `Key` is `#[non_exhaustive]` but `Key::Character("g".into())` still constructs. `Handle` is not `Copy`, so a resource holding handles must not derive `Copy` — clone handles when reading from `Res`. `World::spawn` returns `EntityWorldMut` (call `.id()`).
+- **Fixed timestep + accumulation (`avbd-bevy/src/physics.rs`)** — `step_physics` accumulates the frame delta into `SolverResource::accumulator` (clamped to 0.1 s to avoid a death spiral after a long stall) and then steps while `accumulator >= dt - 1e-6`: `accumulator -= dt; solver.step();`. The **1e-6 epsilon is essential**: an f32 frame delta that should equal `dt` (1/60 s) can round to just below `dt`, and a strict `>=` comparison would drop a step. Because every frame advances simulation by an integer number of fixed `dt` steps, the solver runs the same step sequence at any refresh rate — that is the frame-rate independence. Verify headlessly with `TimeUpdateStrategy::ManualDuration`: N frames at 1/30 s → exactly 60 solver steps (rate = 1/dt). Note the first update has delta = 0, so the first frame steps nothing.
 
 ---
 
@@ -359,4 +360,28 @@ after each iteration and it's included in prompts for context.
 - `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
 - `cargo test --workspace`: 129 solver + 13 bevy = 142 passing, 0 failed (baseline was 129 + 10 = 139; the 3 new tests t26/t27/t28 all pass).
 - `timeout 30 cargo run --package avbd-bevy`: ran the full 30 s without panicking, exit code 124 (timeout).
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-016
+
+### What was implemented
+- No new code needed: the fixed timestep + accumulation is already implemented in `avbd-bevy/src/physics.rs` (introduced with the original spring-chain wiring, US-001). `step_physics` accumulates the frame delta — clamped to 0.1 s to avoid a death spiral after long stalls — into `SolverResource::accumulator`, then steps the solver while `accumulator >= dt - 1e-6` (each substep is exactly `solver.dt = 1/60` s). Every scene plugin (flag — the live scene —, box pile, pendulum, spring chain) registers this shared system, so no scene steps the solver directly (the only other `solver.step()` call in the crate is the t24 headless test, which drives the solver directly for speed).
+- All acceptance criteria verified against the existing implementation:
+  - **Fixed timestep + accumulator** — `step_physics` + `SolverResource.accumulator` (`physics.rs` lines 64–73, 119–129); dt = 1/60 s (solver default).
+  - **Fixed number of substeps per frame** — the `while` loop steps exactly as many times as the accumulated time contains `dt`s.
+  - **Stable and deterministic regardless of frame rate** — every frame advances simulation by an integer number of fixed `dt` steps, so the solver executes the identical step sequence at any refresh rate; external velocity kicks (wind/drag) are re-applied once per frame after `step_physics` (BDF1 overwrites velocity) with deterministic phase via `solver.steps * solver.dt`.
+  - **Step rate verified** — `t20_fixed_timestep_steps_match_timestep_rate`: 30 frames at 1/30 s (30 Hz) → exactly 60 solver steps (60 steps/s = 1/dt). Passes.
+
+### Files changed
+- None (the implementation already existed; only this progress log was updated).
+
+### Learnings:
+- **The accumulator details are the whole story** — the `1e-6` epsilon in `accumulator >= dt - 1e-6` is what makes a 1/60 s frame at 1/60 s dt actually step (f32 rounding can leave the delta just below `dt`); the 0.1 s clamp on `frame_delta` prevents a death spiral after a debugger pause or focus loss. Verify the rate headlessly with `TimeUpdateStrategy::ManualDuration` and assert an exact step count (30 frames @ 1/30 s → 60 steps). The first `app.update()` has delta = 0, so it steps nothing.
+- **All scenes share one `step_physics`** — because every scene plugin registers the same system from `physics.rs`, a single accumulator implementation covers all scenes (flag, box pile, pendulum, spring chain); adding per-scene stepping would have duplicated the logic and broken frame-rate independence for one scene only.
+- **Per-frame external velocity kicks are not strictly frame-rate independent** — wind (flag) and drag (box pile) are applied once per frame after `step_physics`, so at a non-60 Hz frame rate the kick frequency per second differs. The solver itself is frame-rate independent (identical step sequence); the external inputs carry a small frame-rate dependence by design (US-013/US-027). The scene tests run at 1/60 s frames, which is the target rate.
+
+### Validation
+- `cargo build --workspace`: passes (only pre-existing unused-dep warnings: `rayon`, `criterion`).
+- `cargo test --workspace`: 129 solver + 13 bevy = 142 passing, 0 failed (including `t20_fixed_timestep_steps_match_timestep_rate`).
+- `timeout 30 cargo run --package avbd-bevy`: ran the full 30 s without panicking, exit code 124 (timeout), no errors in the log.
 - No git commits made (engine commits automatically).
