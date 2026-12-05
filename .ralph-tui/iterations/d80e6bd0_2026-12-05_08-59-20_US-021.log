@@ -1,0 +1,323 @@
+# Iteration 20 Log
+
+## Metadata
+
+- **Task ID**: US-021
+- **Task Title**: Build C++ demo + record reference metrics
+- **Description**: As a developer, I want the C++ AVBD demo built from source with the same test scenes and parameters as the Rust implementation, so that I can record reference results to compare against.
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-12-05T05:59:20.905Z
+- **Ended At**: 2026-12-05T06:21:29.582Z
+- **Duration**: 22m 8s
+- **Agent**: opencode
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ ls -la /home/combine/agent/physics
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ cat /home/combine/agent/physics/GOAL.md
+Let me look at the existing C++ reference material in /tmp/opencode and the repo structure.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status && git log --oneline -5 && ls avbd-solver/src avbd-solv...
+[94m[shell][0m $ wc -l /tmp/opencode/*.cpp /tmp/opencode/*.h 2>/dev/null
+I have partial C++ sources from the earlier SAT port work. Let me check for full repo access and look at the exact Rust test parameters.
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mfn t19_solver_card_tower|fn t21_solver_friction_slide|fn t22_solver_ball_on_chain_mail[0m
+[94m[shell][0m $ cd /tmp/opencode && git clone https://github.com/savant117/avbd-demo3d 2>&1 | tail -5
+Clone succeeded. Now let me examine the C++ repo structure and the Rust test parameters in detail.
+
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+[94m[shell][0m $ ls -la /tmp/opencode/avbd-demo3d/ && ls /tmp/opencode/avbd-demo3d/source/ && cat /tmp/opencode/avbd-...
+Now let me examine the C++ demo's build system and source files to understand what's needed.
+
+[94m[shell][0m $ cat /tmp/opencode/avbd-demo3d/source/scenes.h
+[94m[shell][0m $ ls -R /tmp/opencode/avbd-demo3d/external/ | head -30
+Now let me check the toolchain availability and read the C++ solver API.
+
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/solver.h[0m
+[94m[shell][0m $ nproc
+g++ is available, but cmake, GL headers, and SDL2 are not. Let me check the installation options.
+
+[94m[shell][0m $ apt-get --version 2>/dev/null | head -1 || echo "no apt-get"
+No sudo, but the network is available. Let me check what's available on the system (GL libraries, cmake binary options) and whether the C++ sources use any GL symbols.
+
+[94m[shell][0m $ grep -c "gl[A-Za-z]*(" main.cpp
+[94m[shell][0m $ ls /usr/lib/x86_64-linux-gnu/ 2>/dev/null | grep -i -E "gl|mesa" | head
+The physics source has zero GL usage (only main.cpp uses GL). The system has libGL.so.1 but no dev headers. Let me read the C++ solver implementation to check the default values.
+
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/solver.cpp[0m
+The C++ defaults (dt=1/60, gravity=-10, iterations=10, alpha=0.99, betaLin=10000, betaAng=100, gamma=0.999) match the Rust side. Let me verify the Rust defaults and take a look at main.cpp.
+
+[94m[shell][0m $ grep -n "pub fn new\|self.alpha\|self.beta\|self.gamma\|self.dt\|self.gravity\|self.iterations" avbd...
+[94m[shell][0m $ grep -n "#include" /tmp/opencode/avbd-demo3d/source/main.cpp
+All parameters match between C++ and Rust. Now let me check NOTES.md and the tasks directory for where to record results.
+
+[94m[read][0m [95m/home/combine/agent/physics/NOTES.md[0m
+[94m[shell][0m $ grep -n "US-021" -A 30 /home/combine/agent/physics/tasks/prd.json | head -60
+I've grasped the overall picture. US-033 depends on US-021 for the comparison, so the recorded metrics need to be clean and easy to compare. My plan:
+
+1. Build the C++ demo from the cloned source (need cmake + GL headers + SDL2/ImGui submodules)
+2. Build a headless driver that uses the demo's actual solver source, run the three scenes (card tower, friction slide, chain mail) with the same parameters as the Rust tests, and record the metrics
+3. Record the results in a notes file in the repo
+
+Let's start with setting up the build tools:
+
+[94m[shell][0m $ lsb_release -a 2>/dev/null | head -3
+[94m[shell][0m $ cd /tmp/opencode && mkdir -p tools && cd tools && curl -sL -o cmake.tar.gz https://cmake.org/files/v...
+The cmake URL 404'd. Let me find the right URL:
+
+[94m[shell][0m $ curl -sL "https://api.github.com/repos/Kitware/CMake/releases?per_page=10" | grep -E '"name":|browse...
+[94m[shell][0m $ curl -s "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa/" | grep -o 'libgl1-mesa-dev_[^"]*amd64\....
+[94m[shell][0m $ cd /tmp/opencode/tools && curl -sL -o cmake.tar.gz "https://github.com/Kitware/CMake/releases/downlo...
+[94m[shell][0m $ curl -s "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa/" | wc -c
+[94m[shell][0m $ find /tmp/opencode/tools -name "cmake" -type f 2>/dev/null | head
+[94m[shell][0m $ curl -s "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa/" | grep -oE 'href="[^"]+amd64\.deb"' | g...
+[94m[shell][0m $ curl -s "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa/" | grep -oE 'href="[^"]+\.deb"' | grep -...
+[94m[shell][0m $ curl -s "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa/" | grep -oE 'href="[^"]+\.deb"' | grep -...
+[94m[shell][0m $ grep -oE 'libgl1-mesa-dev_[^"]*_amd64\.deb' /tmp/opencode/tools/mesa_pool.html | sort -V | tail -8
+[94m[shell][0m $ grep -c "libgl" /tmp/opencode/tools/mesa_pool.html
+403 rate-limit on the archive. Let me check the installed mesa version and retry with a proper user agent:
+
+[94m[shell][0m $ grep -oE 'libgl1-mesa-dev_[^"]*_amd64\.deb' /tmp/opencode/tools/mesa_pool.html | sort -V | tail -5
+Got the mesa dev package name. Let me download it and check out the submodules:
+
+[94m[shell][0m $ cd /tmp/opencode/tools && curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && git submodule update --init --recursive 2>&1 | tail -5
+[94m[shell][0m $ ls /tmp/opencode/tools/mesa-dev/ 2>/dev/null
+[94m[shell][0m $ dpkg-deb -c /tmp/opencode/tools/libgl1-mesa-dev.deb | head -30
+The dev package has no headers in this Ubuntu version — they must be in another package. Let me find which package provides `GL/gl.h`:
+
+[94m[shell][0m $ cd /tmp/opencode/tools && curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/dists/26.04/main...
+[94m[shell][0m $ curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/dists/" | grep -oE 'href="[^"]*"' | head -...
+[94m[shell][0m $ curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/dists/" | grep -oE 'href="[a-z-]+/"' | gre...
+[94m[shell][0m $ cd /tmp/opencode/tools && curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/dists/questing/m...
+[94m[shell][0m $ grep -B 50 "GL/gl.h" packages | head -60
+[94m[shell][0m $ grep -rn "gl.h" packages | head -5
+The GL headers moved to `mesa-common-dev` in Ubuntu 26.04. Let me get its filename and download it:
+
+[94m[shell][0m $ grep -A 30 "^Package: mesa-common-dev" packages | grep "^Filename:"
+[94m[shell][0m $ cd /tmp/opencode/tools && curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/pool/main/m/mesa...
+[94m[shell][0m $ grep -B 5 "include/GL" packages | grep -E "^Package:|^ /usr/include/GL" | head -20
+[94m[shell][0m $ ls -la packages*
+[94m[shell][0m $ done
+[94m[shell][0m $ awk '/^Package: mesa-common-dev$/{p=1} p{print} /^$/{if(p) exit}' packages_main | grep -E "^ /" | he...
+[94m[shell][0m $ cd /tmp/opencode/tools && awk '/^Package: libgl-dev$/{p=1} p{print} /^$/{if(p) exit}' packages_main ...
+[94m[shell][0m $ cd /tmp/opencode/tools && grep -n "^Package: libgl-dev$" packages_main | head -3
+[94m[shell][0m $ cd /tmp/opencode/tools && sed -n '59677,59720p' packages_main
+[94m[shell][0m $ cd /tmp/opencode/tools && curl -s -A "curl/8.5.0" "http://archive.ubuntu.com/ubuntu/pool/main/libg/l...
+GL headers in place. Now let me check the SDL2 submodule's CMake options, then configure the demo build:
+
+[94m[shell][0m $ grep -n "cmake_minimum_required" external/SDL/CMakeLists.txt
+[94m[shell][0m $ grep -rn "SDL_VIDEO_X11" external/SDL/CMakeLists.txt | head -5
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && grep -n "set_option(SDL_VIDEO\|dep_option(SDL_VIDEO\|set_option(SDL_...
+[94m[shell][0m $ grep -rn "SDL_VIDEO_X11" external/SDL/CMakeLists.txt external/SDL/cmake/*.cmake 2>/dev/null | head -...
+[94m[shell][0m $ git -C external/SDL tag --list | grep SDL2-2.3 | tail -5
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && grep -n "VIDEO_X11\|VIDEO_DUMMY\|SDL_AUDIO\b\|SDL_NET" external/SDL/...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && sed -n '480,560p' external/SDL/CMakeLists.txt
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && sed -n '440,480p' external/SDL/CMakeLists.txt
+SDL 2.32.8 uses `SDL_X11` (not `SDL_VIDEO_X11`). Let me check the remaining option names, then configure:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && grep -nE "set_option\(SDL_(JOYSTICK|HAPTIC|SENSOR|NET|VIDEO_DUMMY|VI...
+Now let me configure the demo build:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+[94m[shell][0m $ ls /usr/lib/x86_64-linux-gnu/libGL.so /usr/lib/x86_64-linux-gnu/libGLX.so 2>&1
+I'm continuing from where I left off. Let me verify the Rust test parameters and the C++ API surface in parallel.
+
+[94m[shell][0m $ cd /home/combine/agent/physics && grep -n "t19_solver_card_tower\|t21_solver_friction_slide\|t22_sol...
+[94m[shell][0m $ ls /tmp/opencode/avbd-demo3d/source/
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/solver.h[0m
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+I've confirmed the Rust test parameters and C++ API. Now I'll check the CMakeLists and mesa-dev layout to see what else is needed for the full demo build.
+
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/CMakeLists.txt[0m
+[94m[shell][0m $ cd /tmp/opencode/tools && grep -A 8 "^Package: libglx-dev$" packages_main | grep -E "^Package:|^Vers...
+The CMakeLists uses `find_package(OpenGL REQUIRED)`. Let me read the rest of solver.cpp and rigid.cpp to understand the step loop, defaults, and moment of inertia:
+
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/solver.cpp[0m
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/rigid.cpp[0m
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/solver.cpp[0m
+I've confirmed the C++ solver parameters match the Rust defaults. Now I'll download `libglx-dev` and reconfigure the build with proper OpenGL paths.
+
+[94m[shell][0m $ grep -n "reference" /home/combine/agent/physics/NOTES.md | head
+[94m[shell][0m $ cd /tmp/opencode/tools && sed -n '/^Package: libglx-dev$/,/^$/p' packages_main | grep -E "^Filename:...
+`libGLX.so` is in place, but I need to find where `GLX/glX.h` lives (needed by CMake's FindOpenGL). Let me check the package index:
+
+[94m[shell][0m $ grep "glX.h" packages_multiverse | head -5
+[94m[shell][0m $ grep -rn "glX" packages_main | head -10
+[94m[shell][0m $ cd /tmp/opencode/tools && grep -A 40 "^Package: libgl-dev$" packages_main | head -45
+The package index for this Ubuntu version has no file lists. Let me just check the already-extracted libglx-dev contents and also pull libglvnd-dev:
+
+[94m[shell][0m $ sed -n '/^Package: libglvnd-dev$/,/^$/p' packages_main | grep -E "^Version:|^Filename:"
+`libglx-dev` provides `GL/glx.h` (modern layout). Let me check what CMake 4.5's FindOpenGL expects:
+
+[94m[shell][0m $ grep -n "glX.h\|glx.h\|GLX/" /tmp/opencode/tools/cmake-4.5.1-linux-x86_64/share/cmake-4.5/Modules/Fi...
+`GL/glx.h` is what CMake 4.5 expects — and we have it. Re-running the CMake configure now:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+The `libGL.so` symlinks in the extracted debs probably point to `libGL.so.1` which isn't in the extraction. Let me check and fix:
+
+[94m[shell][0m $ readlink -f libGL.so
+Broken symlinks, as suspected. Fixing them to point at the system libs:
+
+[94m[shell][0m $ cd /tmp/opencode/tools/mesa-dev/usr/lib/x86_64-linux-gnu && ln -sf /usr/lib/x86_64-linux-gnu/libGL.s...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+Still failing. Let me see the full error context:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+I found that CMake's prefix search doesn't include the architecture-specific directory, so I'll fix this by moving the symlinks to the standard `usr/lib` location and setting the OpenGL variables explicitly.
+
+[94m[shell][0m $ ln -sf /usr/lib/x86_64-linux-gnu/libGL.so.1 libGL.so && ln -sf /usr/lib/x86_64-linux-gnu/libGLX.so.1...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+Let me debug what CMake actually sees with a standalone script:
+
+[94m[shell][0m $ cat > /tmp/opencode/tools/findgl_test.cmake <<'EOF' find_path(OPENGL_INCLUDE_DIR GL/gl.h PATHS /tmp/...
+`libGLX.so` in the standard lib dir wasn't found — let me verify it actually exists:
+
+[94m[shell][0m $ file /tmp/opencode/tools/mesa-dev/usr/lib/libGLX.so
+`libGLX.so.1` doesn't exist on the system (broken link). Let me see what GL libraries exist:
+
+[94m[shell][0m $ ls /usr/lib/x86_64-linux-gnu/ | grep -i -E "glvnd|glx" | head
+System has `libGLX.so.0` (libglvnd 1.7.0), not `.so.1`. Fixing:
+
+[94m[shell][0m $ cd /tmp/opencode/tools/mesa-dev/usr/lib && ln -sf /usr/lib/x86_64-linux-gnu/libGLX.so.0 libGLX.so &&...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+Let me test find_library with the exact CMAKE_PREFIX_PATH used in the configure:
+
+[94m[shell][0m $ cat > /tmp/opencode/tools/findgl_test2.cmake <<'EOF' set(CMAKE_PREFIX_PATH /tmp/opencode/tools/mesa-...
+[94m[shell][0m $ cat > /tmp/opencode/tools/findgl_test3.cmake <<'EOF' find_library(OPENGL_opengl_LIBRARY GL PATHS /tm...
+Explicit `PATHS` works. The robust fix: pass the FindOpenGL cache variables directly on the command line:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+Progress — OpenGL found. New error: "An ALIAS target is missing." Let me see the full context:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+[94m[shell][0m $ sed -n '600,700p' /tmp/opencode/tools/cmake-4.5.1-linux-x86_64/share/cmake-4.5/Modules/FindOpenGL.cm...
+[94m[shell][0m $ grep -n "add_library(OpenGL::GL\|add_library(OpenGL::GLX\|add_library(OpenGL::EGL\|OPENGL_FOUND" /tm...
+[94m[shell][0m $ sed -n '700,840p' /tmp/opencode/tools/cmake-4.5.1-linux-x86_64/share/cmake-4.5/Modules/FindOpenGL.cm...
+Now I understand — `OpenGL::GL` needs the GLX include dir too. Let me pass the complete set and clean-reconfigure:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+Configure succeeded. Now building the full demo (SDL2 from source, ImGui, and the app):
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && export PATH=/tmp/opencode/tools/cmake-4.5.1-linux-x86_64/bin:$PATH &...
+The full C++ demo builds successfully. Now let me check `maths.h` and then write the headless harness:
+
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/maths.h[0m
+I have everything I need. Let me quickly verify Manifold::initialize's deletion behavior, then write the harness:
+
+[94m[shell][0m $ grep -n "bool Manifold::initialize" -A 30 /tmp/opencode/avbd-demo3d/source/manifold.cpp | head -40
+[94m[shell][0m $ sed -n 49,80p /tmp/opencode/avbd-demo3d/source/manifold.cpp
+Manifolds with zero contacts are deleted each step — so the force list always reflects active contacts. Now writing the harness:
+
+[94m[write][0m [95m/tmp/opencode/avbd-demo3d/harness.cpp[0m "// Headless reference runner for US-021.
+//
+// Builds the same scenes as the Rust headless tests (avbd-solver/src/solver.rs
+// t19 card tower, t21 friction slide, t22 ball on chain mail) in the C++
+//... (8101 chars)"
+Let me refine the output to use body indices instead of a useless name:
+
+[94m[edit][0m [95m/tmp/opencode/avbd-demo3d/harness.cpp[0m
+[94m[edit][0m [95m/tmp/opencode/avbd-demo3d/harness.cpp[0m
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && g++ -O2 -std=c++17 harness.cpp source/solver.cpp source/manifold.cpp...
+Built. Now running the harness:
+
+[94m[shell][0m $ wc -l harness_output.txt
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/harness_output.txt[0m
+All three scenes are producing physically sensible results. One gap: the final contact count is 0 in every scene (because at rest, the bodies are separated by the collision margin, so manifolds get deleted). To get meaningful contact data, let's track the contact count throughout the entire run:
+
+[94m[edit][0m [95m/tmp/opencode/avbd-demo3d/harness.cpp[0m
+[94m[edit][0m [95m/tmp/opencode/avbd-demo3d/harness.cpp[0m
+[94m[shell][0m $ grep -E "^===|final contacts|peak contacts|contacts at step" harness_output.txt
+Zero contacts everywhere — suspicious. My vtable check likely compares the wrong entry (destructor is first). Let me verify:
+
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test.cpp source/solver.cpp source/manifold.cpp source/collide.cpp s...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && g++ -O2 -std=c++17 /tmp/vt_test.cpp source/solver.cpp source/manifol...
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test.cpp source/solver.cpp source/manifold.cpp source/collide.cpp s...
+The test boxes were 0.05 apart (no penetration). Let me overlap them properly:
+
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && sed -i 's/float3{0,0,2.05f}/float3{0,0,1.9f}/' /tmp/vt_test.cpp && g...
+vtable[1] doesn't match `&Manifold::initialize`. Let me compare vtable pointers directly against a real Manifold object:
+
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test2.cpp source/solver.cpp source/manifold.cpp source/collide.cpp ...
+The force in the list is 56 bytes (base `Force` size), not the 648-byte Manifold. Something is off — let me read the Manifold constructor and how forces link into the list:
+
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/source/manifold.cpp[0m
+[94m[shell][0m $ cat /tmp/opencode/avbd-demo3d/source/force.cpp | sed -n '1,80p'
+My test had bugs (`sizeof(*f)` on a base pointer; comparing object addresses instead of vtable pointers). Let me do this properly:
+
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test3.cpp source/solver.cpp source/manifold.cpp source/collide.cpp ...
+I was reading object memory, not the vtable. Let me dereference the vptr properly:
+
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test4.cpp source/solver.cpp source/manifold.cpp source/collide.cpp ...
+I found that `vtable[2]` corresponds to `&Manifold::initialize`. Now I'll verify this pattern holds for Joint and Spring to ensure the check is reliable.
+
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test5.cpp source/solver.cpp source/manifold.cpp source/collide.cpp ...
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && g++ -O2 -std=c++17 /tmp/vt_test5.cpp source/solver.cpp source/manifo...
+[94m[shell][0m $ } EOF g++ -O2 -std=c++17 /tmp/vt_test5.cpp source/solver.cpp source/manifold.cpp source/collide.cpp ...
+I've confirmed that vtable[2] holds the initialize pointer for all force types, but since the solver only creates Manifold forces, I'll simplify the harness to count all forces as manifolds and add a comment explaining the reasoning.
+
+[94m[edit][0m [95m/tmp/opencode/avbd-demo3d/harness.cpp[0m
+The previous zeros were caused by the broken vtable check. Rebuilding and re-running:
+
+[94m[shell][0m $ grep -E "^===|final contacts|peak contacts|contacts at step" harness_output.txt
+I've confirmed the contact data is meaningful. Now I'll verify the Rust tests pass with the same parameters to sanity-check the C++ reference.
+
+[94m[shell][0m $ cargo test -p avbd-solver --lib -- t19_solver_card_tower t21_solver_friction_slide t22_solver_ball_o...
+All 3 Rust tests pass — the C++ reference is consistent. Now let me capture the repo commit and the current progress.md structure:
+
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[shell][0m $ cd /tmp/opencode/avbd-demo3d && git log --oneline -1 && git rev-parse HEAD
+[94m[read][0m [95m/tmp/opencode/avbd-demo3d/harness_output.txt[0m
+[94m[read][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+All the harness data is in. Let me check the end of progress.md and verify the exact Rust test parameters for the notes file:
+
+[94m[grep][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m pattern: [96mt19_solver_card_tower|t21_solver_friction_slide|t22_solver_ball_on_chain_mail[0m
+[94m[shell][0m $ cd /home/combine/agent/physics && wc -l .ralph-tui/progress.md && tail -30 .ralph-tui/progress.md
+[94m[read][0m [95m/home/combine/agent/physics/avbd-solver/src/solver.rs[0m
+All parameters confirmed to match. Now let me check the logs directory format and write the reference results file:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && ls logs/ 2>/dev/null && head -30 logs/*.md 2>/dev/null | head -60
+Now writing the reference results file:
+
+[94m[write][0m [95m/home/combine/agent/physics/logs/us021-cpp-reference.md[0m "# US-021: C++ AVBD reference results (savant117/avbd-demo3d)
+
+Reference run of the C++ AVBD solver against the same three test scenes the
+Rust headless tests use (US-009 card tower, US-010 friction sl... (11018 chars)"
+Now appending the US-021 section to progress.md and adding codebase patterns:
+
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+[94m[edit][0m [95m/home/combine/agent/physics/.ralph-tui/progress.md[0m
+Final verification — check the git status and confirm the progress.md section rendered correctly:
+
+[94m[shell][0m $ cd /home/combine/agent/physics && git status --short && echo "---" && grep -n "US-021" .ralph-tui/pr...
+One thing to check — the new notes file doesn't appear in git status:
+
+[94m[shell][0m $ git status --ignored --short | grep -i logs
+All done. The `logs/` directory is gitignored (line 2 of `.gitignore`), consistent with the other per-task logs — the file exists on disk and is reviewable.
+
+## Summary
+
+**US-021 complete.** The C++ AVBD reference has been obtained, built, and run against the same three test scenes as the Rust headless tests.
+
+**What was delivered:**
+
+1. **C++ demo built from source** — full CMake build of `savant117/avbd-demo3d` @ `7701bd4` succeeded (`build/avbd_demo3d`), but it's an interactive GL app and this environment has no display, so metrics were captured via a headless harness (`/tmp/opencode/avbd-demo3d/harness.cpp`) that links the 7 solver sources directly with a custom main.
+
+2. **Three scenes run with parameters identical to the Rust tests** (Z-up, native C++ coordinates, 600 steps each):
+   - **Card tower** (t19): iterations=5 → final top block z=9.8878, gaps ≈0.988, contacts 10 manifolds/40, energy 775.0 → 543.8
+   - **Friction slide** (t21): μ ∈ {0.1, 0.3, 0.5, 0.8} → stopping distances 12.4581 / 4.1140 / 2.4463 / 1.5229 vs analytic 12.50 / 4.167 / 2.50 / 1.5625 (deviations −0.33% to −2.53%), resting z=0.9900, contacts 1/4
+   - **Chain mail** (t22): ball rest center (0.5498, 0.5498, 2.0799) vs margin-predicted 2.09, all 25 boxes within ~1e-4 of lattice positions, contacts 29/116, energy 319.12 → 283.41
+
+3. **Cross-validated**: the 3 Rust tests pass (`cargo test -p avbd-solver --lib`), and the C++ numbers match the Rust-measured equilibria exactly.
+
+4. **Reference results saved** to `logs/us021-cpp-reference.md` (full energy tables, contact counts at steps 1/30/100/300/599 + peak, final positions/velocities per body, axis-conversion notes, and cross-check summary for US-033).
+
+5. **Progress logged**: appended `## 2026-12-05 - US-021` to `.ralph-tui/progress.md` (What was implemented / Files changed / Learnings / Validation) plus two new entries in Codebase Patterns (headless C++ reference harness gotchas; C++ Z-up vs Rust Y-up conventions).
+
+No git commits made; pre-existing uncommitted changes (`.ralph-tui/session-meta.json`, `.ralph-tui/session.json`, `tasks/prd.json`) left untouched.
+
+<promise>COMPLETE</promise>

@@ -1614,4 +1614,288 @@ mod tests {
         assert!(last_pos < 1e-2, "final position difference = {}", last_pos);
         assert!(last_ang < 1e-2, "final orientation difference = {}", last_ang);
     }
+
+    /// US-033: record the key metrics for the card-tower scene — initial/final
+    /// energy, contact counts, and the final per-body position/velocity/angular
+    /// velocity plus orientation error.
+    ///
+    /// The scene and solver parameters are identical to the C++ reference
+    /// (Z-up -> Y-up axis swap; see `t19_solver_card_tower_10_blocks_stable_at_5_iterations`
+    /// for the scene description): fixed ground, 10 unit cubes with a 0.5 gap,
+    /// `iterations = 5`, 600 steps. The metrics are printed so they can be
+    /// compared against the C++ reference in `logs/us021-cpp-reference.md`;
+    /// the assertions only check that the run is numerically sound.
+    #[test]
+    fn t33_us033_card_tower_metrics() {
+        let ground = RigidBody::new(Vec3::new(100.0, 1.0, 100.0), 0.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let mut bodies = vec![ground];
+        for i in 0..10 {
+            bodies.push(RigidBody::new(
+                Vec3::new(1.0, 1.0, 1.0),
+                1.0,
+                0.5,
+                Vec3::new(0.0, i as f32 * 1.5 + 1.0, 0.0),
+                Vec3::ZERO,
+            ));
+        }
+        let mut solver = Solver::new(bodies, vec![]);
+        // Fewer iterations than the default of 10 (paper Fig. 6).
+        solver.iterations = 5;
+        const STEPS: usize = 600;
+
+        let initial_energy = energy_of(&solver);
+        let mut max_y = 0.0f32;
+        let mut peak_contacts = (0usize, 0usize);
+        // Total contacts at 0-based step indexes 1, 30, 100, 300, 599 — the same
+        // milestones the C++ reference harness records (step == milestone after
+        // the step has run).
+        let mut contacts_at = [0usize; 5];
+        let step_marks = [1, 30, 100, 300, 599];
+        for step in 0..STEPS {
+            solver.step();
+            for (i, body) in solver.bodies.iter().enumerate() {
+                assert!(body.position.is_finite(),
+                    "step {}: body {} position not finite: {:?}", step, i, body.position);
+                assert!(body.velocity.is_finite(),
+                    "step {}: body {} velocity not finite: {:?}", step, i, body.velocity);
+            }
+            for body in solver.bodies.iter().filter(|b| b.mass > 0.0) {
+                max_y = max_y.max(body.position.y);
+            }
+            let (manifolds, contacts) = contact_counts(&solver);
+            peak_contacts = (peak_contacts.0.max(manifolds), peak_contacts.1.max(contacts));
+            if let Some(k) = step_marks.iter().position(|&s| s == step) {
+                contacts_at[k] = contacts;
+            }
+        }
+
+        let final_energy = energy_of(&solver);
+        let (final_manifolds, final_contacts) = contact_counts(&solver);
+
+        println!("--- US-033 card tower (iterations = {}, {} steps) ---", solver.iterations, STEPS);
+        println!("initial energy (KE / PE / total): {:.6} / {:.6} / {:.6}",
+            initial_energy.0, initial_energy.1, initial_energy.2);
+        println!("final energy (KE / PE / total): {:.6} / {:.6} / {:.6}",
+            final_energy.0, final_energy.1, final_energy.2);
+        println!("final contacts (manifolds / contacts): {} / {}", final_manifolds, final_contacts);
+        println!("peak contacts (manifolds / contacts): {} / {}", peak_contacts.0, peak_contacts.1);
+        println!("contacts at step 1 / 30 / 100 / 300 / 599: {} / {} / {} / {} / {}",
+            contacts_at[0], contacts_at[1], contacts_at[2], contacts_at[3], contacts_at[4]);
+        println!("max block height (y) over run: {:.4}", max_y);
+        print_body_table(&solver);
+        // Sanity: the ground never moves and the stack keeps its vertical order.
+        assert!(solver.bodies[0].position.abs_diff_eq(Vec3::ZERO, 1e-9), "ground moved");
+        for i in 1..10 {
+            assert!(solver.bodies[i].position.y > solver.bodies[i - 1].position.y,
+                "block {} fell through block {}", i, i - 1);
+        }
+    }
+
+    /// US-033: record the key metrics for the friction-slide scene — one run
+    /// per friction coefficient, matching the C++ reference in
+    /// `logs/us021-cpp-reference.md`: fixed ground, a unit cube at y = 1.0
+    /// with initial velocity 5.0 along x, `iterations = 10`, 600 steps.
+    ///
+    /// The metrics are printed so they can be compared against the C++
+    /// reference; the assertions only check that each run is numerically sound.
+    #[test]
+    fn t33_us033_friction_slide_metrics() {
+        const V0: f32 = 5.0;
+        const MU_VALUES: [f32; 4] = [0.1, 0.3, 0.5, 0.8];
+        const STEPS: usize = 600;
+
+        for &mu in &MU_VALUES {
+            let ground = RigidBody::new(Vec3::new(100.0, 1.0, 100.0), 0.0, mu, Vec3::ZERO, Vec3::ZERO);
+            let block = RigidBody::new(
+                Vec3::new(1.0, 1.0, 1.0),
+                1.0,
+                mu,
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(V0, 0.0, 0.0),
+            );
+            let mut solver = Solver::new(vec![ground, block], vec![]);
+            let initial_energy = energy_of(&solver);
+            let mut max_y = 0.0f32;
+            let mut peak_contacts = (0usize, 0usize);
+            for step in 0..STEPS {
+                solver.step();
+                let block = &solver.bodies[1];
+                assert!(block.position.is_finite(),
+                    "mu = {}: step {}: position not finite: {:?}", mu, step, block.position);
+                assert!(block.velocity.is_finite(),
+                    "mu = {}: step {}: velocity not finite: {:?}", mu, step, block.velocity);
+                max_y = max_y.max(block.position.y);
+                let (manifolds, contacts) = contact_counts(&solver);
+                peak_contacts = (peak_contacts.0.max(manifolds), peak_contacts.1.max(contacts));
+            }
+
+            let final_energy = energy_of(&solver);
+            let (final_manifolds, final_contacts) = contact_counts(&solver);
+            let block = &solver.bodies[1];
+            let expected = V0 * V0 / (2.0 * mu * 10.0);
+            let deviation = (block.position.x - expected) / expected * 100.0;
+
+            println!("--- US-033 friction slide (mu = {}, {} steps) ---", mu, STEPS);
+            println!("initial energy (KE / PE / total): {:.6} / {:.6} / {:.6}",
+                initial_energy.0, initial_energy.1, initial_energy.2);
+            println!("final block pos (x, y, z): ({:.4}, {:.4}, {:.4})",
+                block.position.x, block.position.y, block.position.z);
+            println!("final vel (x, y, z): ({:.4}, {:.4}, {:.4})",
+                block.velocity.x, block.velocity.y, block.velocity.z);
+            println!("final energy (KE / PE / total): {:.6} / {:.6} / {:.6}",
+                final_energy.0, final_energy.1, final_energy.2);
+            println!("final contacts (manifolds / contacts): {} / {}", final_manifolds, final_contacts);
+            println!("peak contacts (manifolds / contacts): {} / {}", peak_contacts.0, peak_contacts.1);
+            println!("max block height (y) over run: {:.4}", max_y);
+            println!("expected stop d = v0^2/(2*mu*g): {:.4}", expected);
+            println!("measured deviation: {:.2}%", deviation);
+            // Sanity: the ground never moves and the block came to rest.
+            assert!(solver.bodies[0].position.abs_diff_eq(Vec3::ZERO, 1e-9), "ground moved");
+            assert!(block.velocity.length() < 1e-3, "block still moving: {:?}", block.velocity);
+        }
+    }
+
+    /// US-033: record the key metrics for the chain-mail scene — matching the
+    /// C++ reference in `logs/us021-cpp-reference.md`: fixed ground, a 5x5
+    /// lattice of unit cubes at 1.1 spacing on y = 1.0, a 1.2 cube dropped
+    /// from rest at (0.55, 4.0, 0.55), `iterations = 10`, 600 steps.
+    ///
+    /// The metrics are printed so they can be compared against the C++
+    /// reference; the assertions only check that the run is numerically sound.
+    #[test]
+    fn t33_us033_chain_mail_metrics() {
+        const GRID: i32 = 5;
+        const SPACING: f32 = 1.1;
+        const BOX_Y: f32 = 1.0;
+
+        let ground = RigidBody::new(Vec3::new(100.0, 1.0, 100.0), 0.0, 0.5, Vec3::ZERO, Vec3::ZERO);
+        let mut bodies = vec![ground];
+        for i in 0..GRID {
+            for j in 0..GRID {
+                let x = (i as f32 - (GRID as f32 - 1.0) / 2.0) * SPACING;
+                let z = (j as f32 - (GRID as f32 - 1.0) / 2.0) * SPACING;
+                bodies.push(RigidBody::new(
+                    Vec3::new(1.0, 1.0, 1.0),
+                    1.0,
+                    0.5,
+                    Vec3::new(x, BOX_Y, z),
+                    Vec3::ZERO,
+                ));
+            }
+        }
+        // The ball is the last body.
+        let ball_index = bodies.len();
+        bodies.push(RigidBody::new(
+            Vec3::new(1.2, 1.2, 1.2),
+            1.0,
+            0.5,
+            Vec3::new(0.55, 4.0, 0.55),
+            Vec3::ZERO,
+        ));
+        let mut solver = Solver::new(bodies, vec![]);
+        const STEPS: usize = 600;
+
+        let initial_energy = energy_of(&solver);
+        let mut max_y = 0.0f32;
+        let mut peak_contacts = (0usize, 0usize);
+        // Total contacts at 0-based step indexes 1, 30, 100, 300, 599 — the same
+        // milestones the C++ reference harness records (step == milestone after
+        // the step has run).
+        let mut contacts_at = [0usize; 5];
+        let step_marks = [1, 30, 100, 300, 599];
+        for step in 0..STEPS {
+            solver.step();
+            for (i, body) in solver.bodies.iter().enumerate() {
+                assert!(body.position.is_finite(),
+                    "step {}: body {} position not finite: {:?}", step, i, body.position);
+                assert!(body.velocity.is_finite(),
+                    "step {}: body {} velocity not finite: {:?}", step, i, body.velocity);
+            }
+            for body in solver.bodies.iter().filter(|b| b.mass > 0.0) {
+                max_y = max_y.max(body.position.y);
+            }
+            let (manifolds, contacts) = contact_counts(&solver);
+            peak_contacts = (peak_contacts.0.max(manifolds), peak_contacts.1.max(contacts));
+            if let Some(k) = step_marks.iter().position(|&s| s == step) {
+                contacts_at[k] = contacts;
+            }
+        }
+
+        let final_energy = energy_of(&solver);
+        let (final_manifolds, final_contacts) = contact_counts(&solver);
+
+        println!("--- US-033 chain mail (iterations = {}, {} steps) ---", solver.iterations, STEPS);
+        println!("initial energy (KE / PE / total): {:.6} / {:.6} / {:.6}",
+            initial_energy.0, initial_energy.1, initial_energy.2);
+        println!("final energy (KE / PE / total): {:.6} / {:.6} / {:.6}",
+            final_energy.0, final_energy.1, final_energy.2);
+        println!("final contacts (manifolds / contacts): {} / {}", final_manifolds, final_contacts);
+        println!("peak contacts (manifolds / contacts): {} / {}", peak_contacts.0, peak_contacts.1);
+        println!("contacts at step 1 / 30 / 100 / 300 / 599: {} / {} / {} / {} / {}",
+            contacts_at[0], contacts_at[1], contacts_at[2], contacts_at[3], contacts_at[4]);
+        println!("max block height (y) over run: {:.4}", max_y);
+        print_body_table(&solver);
+        // Sanity: the ground never moves and the ball came to rest.
+        assert!(solver.bodies[0].position.abs_diff_eq(Vec3::ZERO, 1e-9), "ground moved");
+        let ball = &solver.bodies[ball_index];
+        assert!(ball.velocity.length() < 1e-3, "ball still moving: {:?}", ball.velocity);
+        assert!(ball.angular_velocity.length() < 1e-3, "ball still rotating: {:?}", ball.angular_velocity);
+    }
+
+    /// Print the final per-body state in the same format as the C++ reference
+    /// harness (`logs/us021-cpp-reference.md`): position, velocity, angular
+    /// velocity and orientation error vs identity.
+    fn print_body_table(solver: &Solver) {
+        println!("| body | pos (x, y, z) | vel (x, y, z) | angVel (x, y, z) | rotErr |");
+        for (i, body) in solver.bodies.iter().enumerate() {
+            let rot_err = (body.orientation - Quat::IDENTITY).length();
+            println!(
+                "| {} | ({:.4}, {:.4}, {:.4}) | ({:.4}, {:.4}, {:.4}) | ({:.4}, {:.4}, {:.4}) | {:.6} |",
+                i,
+                body.position.x, body.position.y, body.position.z,
+                body.velocity.x, body.velocity.y, body.velocity.z,
+                body.angular_velocity.x, body.angular_velocity.y, body.angular_velocity.z,
+                rot_err,
+            );
+        }
+    }
+
+    /// Total energy of all dynamic bodies, matching the C++ reference harness
+    /// exactly: `KE = 1/2 * m * |v|^2 + 1/2 * omega^T * I * omega` (principal
+    /// moments) and `PE = m * |g| * height` (gravity along Y in this port; the
+    /// C++ reference uses Z). The accumulation is in f64 with the same
+    /// operand order as the C++ `totalEnergy` helper so the two numbers are
+    /// directly comparable; static bodies (mass 0) are excluded.
+    fn energy_of(solver: &Solver) -> (f32, f32, f32) {
+        let mut ke = 0.0f64;
+        let mut pe = 0.0f64;
+        for body in solver.bodies.iter() {
+            if body.mass <= 0.0 {
+                continue;
+            }
+            ke += 0.5 * body.mass as f64 * body.velocity.length_squared() as f64;
+            ke += 0.5 * (body.moment.x as f64 * body.angular_velocity.x as f64 * body.angular_velocity.x as f64
+                + body.moment.y as f64 * body.angular_velocity.y as f64 * body.angular_velocity.y as f64
+                + body.moment.z as f64 * body.angular_velocity.z as f64 * body.angular_velocity.z as f64);
+            pe += body.mass as f64 * (-solver.gravity as f64) * body.position.y as f64;
+        }
+        (ke as f32, pe as f32, (ke + pe) as f32)
+    }
+
+    /// Count active contact manifolds and total contacts. The solver's force
+    /// list holds only active manifolds (zero-contact manifolds are removed
+    /// each step), so the force count is the manifold count; the per-manifold
+    /// contact count comes from the public `Force::debug_contacts`.
+    fn contact_counts(solver: &Solver) -> (usize, usize) {
+        let mut manifolds = 0usize;
+        let mut contacts = 0usize;
+        for force in &solver.forces {
+            let cs = force.debug_contacts(&solver.bodies);
+            if !cs.is_empty() {
+                manifolds += 1;
+                contacts += cs.len();
+            }
+        }
+        (manifolds, contacts)
+    }
 }

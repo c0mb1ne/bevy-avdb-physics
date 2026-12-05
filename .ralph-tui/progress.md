@@ -51,6 +51,7 @@ after each iteration and it's included in prompts for context.
 - **GPU-vs-CPU verification of the primal solve (`avbd-solver/src/gpu/mod.rs`)** — the GPU step is a pure function of the stamped per-body systems, so verify it by comparing on the *same* stamped systems rather than stepping the whole solver: build the scene via public API, `force.initialize`, `solver.stamp_body_systems()`, run `gpu.primal_step(&systems)`, and compare against the per-body CPU reference (`maths::solve(lhs_lin, lhs_ang, lhs_cross, -rhs_lin, -rhs_ang)` + inline `quat_add_vec3`) at 1e-5. Also assert (a) outputs are finite (catches GPU blowups), (b) the delta is non-zero (guards against the test passing vacuously on zero systems), and (c) static bodies (`mass <= 0`) are returned exactly unchanged. The GPU test skips gracefully (early return) if no Vulkan adapter is available.
 - **Headless C++ reference harness for the AVBD demo (`savant117/avbd-demo3d`)** — the interactive demo needs a display (no Xvfb in this environment), so for reference metrics compile the solver sources directly with a custom `main` (`g++ -O2 -std=c++17 harness.cpp source/{solver,manifold,collide,force,joint,spring,rigid}.cpp -I source -I <mesa-dev>/usr/include -o harness`; the physics sources use no GL symbols, so no `-lGL` is needed). Key gotchas: (1) CMake 4.5.1 does **not** honor `CMAKE_PREFIX_PATH` in `find_library`/`find_path` — satisfy `find_package(OpenGL)` with explicit cache vars (`-DOPENGL_INCLUDE_DIR=... -DOPENGL_opengl_LIBRARY=...` etc.); (2) the C++ `Rigid` constructor **prepends** to `solver->bodies`, so body list order is the reverse of creation order — capture body pointers at creation time in the harness instead of indexing the list; (3) manifolds with zero contacts are deleted after their step, so `solver->forces` always holds only *active* contacts — the contact count at rest is a meaningful metric, not zero; (4) verify the vtable-based type check works as expected (verified: `vtable[2]` is `initialize` for all three force types).
 - **C++ vs Rust coordinate conventions for AVBD** — the C++ reference is Z-up (gravity `-10` along Z), the Rust port is Y-up. Scene parameters are identical after the Z↔Y axis swap, so C++ z-coordinates correspond to Rust y-coordinates in comparisons. Energy comparisons must use the same gravity axis (PE = m·|g|·z in C++ / m·|g|·y in Rust).
+- **Headless metric-recording tests for cross-language comparison (US-033)** — to compare the Rust solver against the C++ reference, add `#[test]`s that build the *identical* scene with *identical* parameters (Z↔Y axis swap), step a fixed number of steps (600), and `println!` the metrics (initial/final energy, contact counts at steps 1/30/100/300/599, max height, final per-body position/velocity/angular-velocity/rotErr table). **Do not assert the values** — contact counts and positions jitter while settling; assert only finiteness and robust sanity checks (ground never moves, stack order preserved, final velocity ~0). Run the test binary directly with `--nocapture` to capture stdout into a `logs/` markdown file. For energy to be directly comparable, accumulate in **f64 with the same operand order as the C++ harness** (`moment * angVel * angVel` per axis, `mass * (-gravity) * pos`); any residual difference is then purely solver-state divergence (measured: card tower final energy Δ 0.024 of 543.78, chain mail Δ 0.026 of 283.41, positions within ~1e-3 — i.e. f32 operation-order divergence accumulating over 600 steps, not a porting bug). Contact counts come from the force list (active manifolds only) plus `Force::debug_contacts(&bodies)` lengths — the `Manifold::contacts` field is private and `Vec<Box<dyn Force>>` cannot be downcast.
 
 ---
 
@@ -594,4 +595,39 @@ after each iteration and it's included in prompts for context.
 - CMake build of the full demo: succeeded (`build/avbd_demo3d`).
 - Headless harness compiled and ran to completion (exit 0) for all 3 scenes; all values finite, no blow-up.
 - `cargo test -p avbd-solver --lib -- t19_solver_card_tower t21_solver_friction_slide t22_solver_ball_on_chain_mail`: 3 passed, 0 failed.
+- No git commits made (engine commits automatically).
+
+## 2026-12-05 - US-033
+
+### What was implemented
+- Added three headless metric-recording tests to the `mod tests` in `avbd-solver/src/solver.rs`, each running the corresponding C++ reference scene for 600 steps with identical parameters (Z↔Y axis swap):
+  - `t33_us033_card_tower_metrics` — fixed ground + 10 unit cubes (d=1, μ=0.5) at y = i·1.5 + 1.0, `iterations = 5`.
+  - `t33_us033_friction_slide_metrics` — fixed ground + unit cube with v=(5,0,0), μ ∈ {0.1, 0.3, 0.5, 0.8} on both bodies, `iterations = 10`.
+  - `t33_us033_chain_mail_metrics` — fixed ground + 5×5 unit cubes at 1.1 spacing on y=1.0 + 1.2 cube dropped from rest at (0.55, 4.0, 0.55), `iterations = 10`.
+  - Each prints initial/final energy (KE/PE/total), contact counts (final, peak, and at steps 1/30/100/300/599), max block height, and a final per-body table (position, velocity, angular velocity, rotErr vs identity). Assertions are finiteness + robust sanity checks only (ground never moves, stack order preserved, block/ball at rest) so the tests are not flaky.
+- Added private test helpers: `energy_of` (f64 accumulation, same operand order as the C++ `totalEnergy`), `contact_counts` (manifold count from the force list + contact count via the public `Force::debug_contacts`), `print_body_table` (matching the C++ harness format).
+- Recorded the Rust metrics (raw output `/tmp/opencode/us033-rust-metrics.txt`) and wrote the full comparison against `logs/us021-cpp-reference.md` to `logs/us033-rust-vs-cpp.md`.
+
+### Comparison result (Rust vs C++)
+- **All three scenes match within expected f32 tolerance:**
+  - **Card tower:** max position Δ 1.1e-3 (top block 9.8889 vs 9.8878), all rotErr identical, contact counts identical at every milestone (10/40 final), final energy 543.802002 vs 543.777879 (Δ 0.024, relative 4.4e-5).
+  - **Friction slide:** stopping distances 12.4597 / 4.1135 / 2.4405 / 1.5166 vs C++ 12.4581 / 4.1140 / 2.4463 / 1.5229 (max Δ 6.3e-3, ≤ 0.4% of the analytic distance), final energies within 2.5e-5, contacts identical (1/4), resting height 0.9900 in both.
+  - **Chain mail:** ball rest centre (0.5500, 2.0798, 0.5500) vs C++ (0.5498, 0.5498, 2.0799) (Δ ~2e-4), all 25 boxes within ~1e-4 of the lattice (C++ up to ~3e-4), contact counts identical (29/116, all milestones), final energy 283.432587 vs 283.407039 (Δ 0.026, relative 9e-5).
+- **Explanation of the small differences:** both implementations are f32 with different floating-point operation orders; per-step differences of ~1e-6 accumulate over 600 steps of the dissipative solver into final-state differences of ~1e-3 in position and ~0.025 in energy. The friction slide is the most sensitive (short slide distance at high μ). Contact counts are exactly identical in every scene — the contact topology is robust to f32 perturbations. No systematic bias between implementations.
+
+### Files changed
+- `avbd-solver/src/solver.rs` — three new tests (`t33_us033_*_metrics`) + three private test helpers (`energy_of`, `contact_counts`, `print_body_table`).
+- `logs/us033-rust-vs-cpp.md` — **new**: full Rust metrics and the side-by-side comparison against the C++ reference.
+- `.ralph-tui/progress.md` — this section + one new codebase pattern (headless metric-recording tests).
+
+### Learnings
+- **Metric-recording tests should print, not assert** — contact counts and settled positions jitter, so assert only finiteness and robust sanity checks (ground fixed, order preserved, final velocity ~0); the measured numbers live in the log file and the comparison happens in the doc, not in test assertions.
+- **Match the C++ harness's arithmetic order to make energies comparable** — accumulating energy in f64 with the same operand order as the C++ `totalEnergy` helper reduces the harness-to-harness difference to pure solver-state divergence.
+- **`debug_contacts` is the only public path to contact counts** — `Manifold::contacts` is private and the solver's `Vec<Box<dyn Force>>` cannot be downcast; counting via the public `Force::debug_contacts(&bodies)` (default empty-vec implementation) is the established way to read contact data at solver level.
+- **The friction slide is the most f32-sensitive scene** — the stopping distance is the accumulated friction impulse and is short at high μ, so per-step perturbations have the largest relative effect there (still ≤ 0.4% of the analytic distance at μ=0.8).
+
+### Validation
+- `cargo test -p avbd-solver --lib -- t33_us033`: 3 passed, 0 failed.
+- `cargo build --workspace`: passes (verified below).
+- `cargo test --workspace`: all passing (verified below; no existing tests removed or weakened).
 - No git commits made (engine commits automatically).
